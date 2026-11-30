@@ -74,7 +74,7 @@ Package、Module、Namespace 种类与 Exact 置信度，并保留上游的距�
 
 ### Outline 是导航投影
 
-FileOutline 负责源码消息的结构摘要和范围裁剪。代码 outline 只消费 Graph 的 Node 与 Relation：
+FileOutline 负责源码消息的展示。CCR 将当前评审版本的文档图交给 RepoKit 的 `OutlineFromGraph`，按评审行段调用 `EntriesInRange` 保留命中声明及其祖先。结构来自 Graph 的 Node 与 Relation：
 encloses 提供词法结构，contains 可将 Go 方法归到同文件接收者类型下，节点提供签名和位置。
 Python 赋值绑定（Field、Variable、Constant）的 outline 只展示上游提供的符号名，省略类型注解和初始值。
 评审 Definition 保留上游声明头，例如 `token: str`。函数和方法的 outline 同样使用上游声明头。

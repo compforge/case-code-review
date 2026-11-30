@@ -12,7 +12,7 @@ require (
 	github.com/compforge/codegraph v0.17.12-0.20261130060022-4e56a2d516e5
 	github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3
 	github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8
-	github.com/compforge/repokit/toolkit/go v0.100.2-0.20261130063643-db56c846b257
+	github.com/compforge/repokit/toolkit/go v0.100.2-0.20261130084357-80c2007701fc
 	github.com/gofrs/flock v0.13.0
 	github.com/odvcencio/gotreesitter v0.58.1-0.20261130053903-a130ac3c7cd0
 	github.com/pkoukk/tiktoken-go v0.1.8

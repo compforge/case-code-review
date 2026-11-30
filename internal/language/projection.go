@@ -71,7 +71,6 @@ func projectAnalysis(source Source, graph *cg.Graph) Analysis {
 			}
 		}
 	}
-	a.outlineEntries = graphOutlineEntries(graph, path)
 	return a
 }
 
@@ -127,4 +126,14 @@ func reviewDefinition(path string, node cg.Node) (Definition, bool) {
 		owner = node.QualifiedName[:i]
 	}
 	return Definition{SymbolID: SymbolID(path, "", node.QualifiedName), Name: node.QualifiedName, Owner: owner, Kind: kind, Span: locationSpan(*node.Location), Signature: displaySignature(node.Signature)}, true
+}
+
+// Header parsing belongs to CodeGraph; whitespace and display budgets belong to CCR.
+func displaySignature(signature string) string {
+	value := strings.Join(strings.Fields(signature), " ")
+	runes := []rune(value)
+	if len(runes) > 240 {
+		return string(runes[:237]) + "..."
+	}
+	return value
 }

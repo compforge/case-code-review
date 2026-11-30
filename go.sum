@@ -66,8 +66,8 @@ github.com/compforge/quality-harness/sdks/go v0.0.0-20261105122955-dd898d2b95fc 
 github.com/compforge/quality-harness/sdks/go v0.0.0-20261105122955-dd898d2b95fc/go.mod h1:fUlWkQs2s6Z9vh7qaBow11j1wSDMCaFcMEhl++IOcWw=
 github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8 h1:E3V0ME3B4mveqBQ8Y7DeUoThaFuu19YkIIwWWGLcHHE=
 github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8/go.mod h1:8b5eNn2dI0/K42vTtxK/v41hv0eZN6fX0+oPEnwp12Y=
-github.com/compforge/repokit/toolkit/go v0.100.2-0.20261130063643-db56c846b257 h1:Fmgs9QtpiCkH0IrKXhvvB0rgxyjg6XILU18hM3A+OzU=
-github.com/compforge/repokit/toolkit/go v0.100.2-0.20261130063643-db56c846b257/go.mod h1:AYci0wOArjYfSopAb/bBx9VcBaqrvd/NcKWlJsb7Pws=
+github.com/compforge/repokit/toolkit/go v0.100.2-0.20261130084357-80c2007701fc h1:Uev4EfYPPcJuAPXLbDYSpNnHqAT4UY9AkROEna9dMnA=
+github.com/compforge/repokit/toolkit/go v0.100.2-0.20261130084357-80c2007701fc/go.mod h1:AYci0wOArjYfSopAb/bBx9VcBaqrvd/NcKWlJsb7Pws=
 github.com/cyphar/filepath-securejoin v0.6.1 h1:5CeZ1jPXEiYt3+Z6zqprSAgSWiggmpVyciv8syjIpVE=
 github.com/cyphar/filepath-securejoin v0.6.1/go.mod h1:A8hd4EnAeyujCJRrICiOWqjS1AX0a9kM5XL+NwKoYSc=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=

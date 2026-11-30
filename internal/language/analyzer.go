@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	cg "github.com/compforge/codegraph"
+	"github.com/compforge/repokit/toolkit/go"
 	"github.com/qiankunli/case-code-review/internal/gitcmd"
 	"github.com/qiankunli/case-code-review/internal/material"
 	"github.com/qiankunli/case-code-review/internal/sourceview"
@@ -86,8 +87,12 @@ func (a *Analyzer) FileOutline(ctx context.Context, source Source) (FileOutline,
 	if err != nil {
 		return FileOutline{}, err
 	}
-	doc, _ := graph.Node(cg.DocumentID(documentPath(source.Path)))
-	return FileOutline{Path: source.Path, Language: Language(doc.Language), entries: graphOutlineEntries(graph, documentPath(source.Path))}, nil
+	path := documentPath(source.Path)
+	report, err := repokit.OutlineFromGraph(ctx, graph, repokit.OutlineTarget{Path: path})
+	if err != nil {
+		return FileOutline{}, err
+	}
+	return FileOutline{Path: source.Path, Language: Language(facts.Language), report: report}, nil
 }
 
 // DefinitionAt resolves a source line to its enclosing callable definition.

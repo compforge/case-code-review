@@ -2,159 +2,66 @@ package language
 
 import (
 	"fmt"
-	"sort"
 	"strings"
+
+	cg "github.com/compforge/codegraph"
+	"github.com/compforge/repokit/toolkit/go"
 )
 
-// FileOutline is a structure-preserving projection of one source file. It is
-// navigation context, not evidence of runtime behavior: bodies and field
-// initializers are deliberately absent.
+// FileOutline presents the reviewed version of a file to the model.
 type FileOutline struct {
 	Path     string
 	Language Language
-	entries  []outlineEntry
+	report   repokit.OutlineReport
 	rendered string
 }
 
-type outlineEntry struct {
-	Name, Owner, Label, Signature string
-	Span                          Span
-	CanOwn                        bool
-}
+func (o FileOutline) Empty() bool { return len(o.report.Entries) == 0 && o.rendered == "" }
 
-// Outline derives a file projection from facts already produced by Analyze.
-func (a Analysis) Outline(path string) FileOutline {
-	return FileOutline{Path: path, Language: a.Language, entries: append([]outlineEntry(nil), a.outlineEntries...)}
-}
-
-func canOwnOutlineChildren(kind string) bool {
-	switch kind {
-	case "class", "enum", "interface", "message", "module", "namespace", "record", "service", "struct", "trait", "type":
-		return true
-	default:
-		return false
-	}
-}
-
-func (o FileOutline) Empty() bool { return len(o.entries) == 0 && o.rendered == "" }
-
-// Render returns the whole-file outline in stable source order.
 func (o FileOutline) Render() string {
 	if o.rendered != "" {
 		return o.rendered
 	}
-	return o.renderRange(0, 0)
+	return o.renderEntries(o.report.Entries)
 }
 
-// RenderRange keeps declarations intersecting a 1-indexed inclusive range,
-// plus their owning type so the remaining members retain structural context.
+// RenderRange keeps the selected declarations and their owning context.
 func (o FileOutline) RenderRange(start, end int) string {
-	if o.rendered != "" {
-		return o.rendered
+	if o.rendered != "" || start < 1 || end < start {
+		return o.Render()
 	}
-	return o.renderRange(start, end)
+	return o.renderEntries(o.report.EntriesInRange(o.report.Path, start, end))
 }
 
-func (o FileOutline) renderRange(start, end int) string {
-	entries := append([]outlineEntry(nil), o.entries...)
-	if start > 0 && end >= start {
-		entries = outlineRange(entries, start, end)
-	}
+func (o FileOutline) renderEntries(entries []*repokit.OutlineEntry) string {
 	if len(entries) == 0 {
 		return ""
 	}
-	sortOutlineEntries(entries)
-
-	byName := make(map[string]outlineEntry, len(entries))
-	for _, entry := range entries {
-		if entry.CanOwn {
-			byName[entry.Name] = entry
-		}
-	}
-	children := make(map[string][]outlineEntry)
-	var roots []outlineEntry
-	for _, entry := range entries {
-		if _, ok := byName[entry.Owner]; entry.Owner != "" && ok {
-			children[entry.Owner] = append(children[entry.Owner], entry)
-		} else {
-			roots = append(roots, entry)
-		}
-	}
-	for owner := range children {
-		sortOutlineEntries(children[owner])
-	}
-
 	var b strings.Builder
 	fmt.Fprintf(&b, "File outline: %s (%s)\n", o.Path, o.Language)
-	var write func(outlineEntry, int)
-	write = func(entry outlineEntry, depth int) {
-		b.WriteString(strings.Repeat("  ", depth))
-		fmt.Fprintf(&b, "- %s %s — L%d", entry.Label, outlineSignature(entry), entry.Span.Start)
-		if entry.Span.End > entry.Span.Start {
-			fmt.Fprintf(&b, "-%d", entry.Span.End)
-		}
-		b.WriteByte('\n')
-		if entry.CanOwn {
-			for _, child := range children[entry.Name] {
-				write(child, depth+1)
-			}
-		}
-	}
-	for _, root := range roots {
-		write(root, 0)
-	}
-	return strings.TrimRight(b.String(), "\n")
-}
-
-func outlineRange(entries []outlineEntry, start, end int) []outlineEntry {
-	allOwners := make(map[string]outlineEntry)
-	for _, entry := range entries {
-		if entry.CanOwn {
-			allOwners[entry.Name] = entry
-		}
-	}
-	selected := make(map[string]bool)
-	for _, entry := range entries {
-		if entry.Span.End >= start && entry.Span.Start <= end {
-			selected[outlineEntryKey(entry)] = true
-			for owner := entry.Owner; owner != ""; {
-				parent, ok := allOwners[owner]
-				if !ok {
-					break
+	var write func([]*repokit.OutlineEntry, int)
+	write = func(entries []*repokit.OutlineEntry, depth int) {
+		for _, entry := range entries {
+			label := strings.ToLower(string(entry.Kind))
+			if o.Language == "go" {
+				switch entry.Kind {
+				case cg.Struct, cg.Interface, cg.Type, cg.TypeAlias:
+					label = "type"
 				}
-				selected[outlineEntryKey(parent)] = true
-				owner = parent.Owner
 			}
+			header := displaySignature(entry.Signature)
+			if header == "" {
+				header = entry.Name
+			}
+			span := locationSpan(entry.Location)
+			fmt.Fprintf(&b, "%s- %s %s — L%d", strings.Repeat("  ", depth), label, header, span.Start)
+			if span.End > span.Start {
+				fmt.Fprintf(&b, "-%d", span.End)
+			}
+			b.WriteByte('\n')
+			write(entry.Children, depth+1)
 		}
 	}
-	var out []outlineEntry
-	for _, entry := range entries {
-		if selected[outlineEntryKey(entry)] {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-func outlineEntryKey(entry outlineEntry) string {
-	return fmt.Sprintf("%s\x00%s\x00%d\x00%d", entry.Label, entry.Name, entry.Span.Start, entry.Span.End)
-}
-
-func sortOutlineEntries(entries []outlineEntry) {
-	sort.SliceStable(entries, func(i, j int) bool {
-		if entries[i].Span.Start != entries[j].Span.Start {
-			return entries[i].Span.Start < entries[j].Span.Start
-		}
-		if entries[i].Span.End != entries[j].Span.End {
-			return entries[i].Span.End > entries[j].Span.End
-		}
-		return entries[i].Name < entries[j].Name
-	})
-}
-
-func outlineSignature(entry outlineEntry) string {
-	if signature := strings.TrimSpace(entry.Signature); signature != "" {
-		return signature
-	}
-	return entry.Name
+	write(entries, 0)
+	return strings.TrimRight(b.String(), "\n")
 }
