@@ -2,6 +2,8 @@ package language
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -301,5 +303,26 @@ func TestGraphOutlineRetainsNestedFunctions(t *testing.T) {
 	}
 	if got := outline.Render(); !strings.Contains(got, "  - function function inner()") {
 		t.Fatal(got)
+	}
+}
+
+// +case=Range presentation uses the supplied review bytes even when the same path in the checkout holds a different revision.
+func TestOutlineUsesReviewedSource(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "service.go"), []byte("package p\ntype CheckoutOnly struct{}\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	analyzer := NewAnalyzer(root)
+	for _, method := range []string{"Before", "After"} {
+		source := Source{Path: "service.go", Content: "package p\ntype Service struct{}\nfunc (Service) " + method + "() {}\nfunc Other() {}"}
+		o, err := analyzer.FileOutline(context.Background(), source)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := o.RenderRange(3, 3)
+		want := "File outline: service.go (go)\n- type type Service struct — L2\n  - method func (Service) " + method + "() — L3"
+		if got != want {
+			t.Fatalf("outline for %s:\ngot %s\nwant %s", method, got, want)
+		}
 	}
 }

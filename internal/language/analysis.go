@@ -168,7 +168,6 @@ type Analysis struct {
 	Imports             []Import
 	Decorators          []string
 	FileRoles           []string
-	outlineEntries      []outlineEntry
 }
 
 // DefinitionAt returns the innermost callable definition containing line.
