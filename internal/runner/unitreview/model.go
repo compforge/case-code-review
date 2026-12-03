@@ -47,12 +47,12 @@ func ParseHypothesis(args map[string]any) (Hypothesis, string) {
 		Uncertainty:       stringValue(args, "uncertainty"),
 		Thinking:          stringValue(args, "thinking"),
 		Category:          normalizeEnum(stringValue(args, "category"), validCategories),
-		Severity:          normalizeEnum(stringValue(args, "severity"), validSeverities),
+		Severity:          strings.ToLower(stringValue(args, "severity")),
 		Evidence:          stringSlice(args["evidence"]),
 	}
 	if h.Path == "" || h.Content == "" || h.ExistingCode == "" ||
 		h.Trigger == "" || h.Impact == "" || h.ChangeAttribution == "" ||
-		len(h.Evidence) == 0 || h.Category == "" || h.Severity == "" {
+		len(h.Evidence) == 0 || h.Category == "" || !unit.ValidSeverity(h.Severity) {
 		return Hypothesis{}, "Error: hypothesis is incomplete or has an invalid category/severity"
 	}
 	h.Fingerprint = FingerprintFor(h)
@@ -93,8 +93,5 @@ var (
 	validCategories = map[string]bool{
 		"bug": true, "security": true, "performance": true, "maintainability": true,
 		"test": true, "style": true, "documentation": true, "other": true,
-	}
-	validSeverities = map[string]bool{
-		"critical": true, "high": true, "medium": true, "low": true,
 	}
 )

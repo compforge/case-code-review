@@ -49,6 +49,12 @@ import (
 // Warning is the non-fatal execution warning exposed by Runner.
 type Warning = harness.Warning
 
+// ReviewScope measures selected diff targets before any findings are emitted.
+type ReviewScope struct {
+	Files        int   `json:"files"`
+	ChangedLines int64 `json:"changed_lines"`
+}
+
 // Args holds all dependencies and configuration needed to run a review recording.
 type Args struct {
 	// RepoDir is the root of the git repository.
@@ -150,6 +156,8 @@ type Args struct {
 	// Version is the ccr build identity ("v1.7.1 (dc030bd)"), stamped into the
 	// session manifest so transcripts self-describe which build produced them.
 	Version string
+
+	OnReviewScope func(ReviewScope)
 
 	// OnFinding observes a Finding only after Trial, line relocation, identity
 	// tagging, and session persistence. Callbacks may run concurrently because
@@ -364,7 +372,11 @@ func (a *Runner) Run(ctx context.Context) (findings []finding.Finding, runErr er
 	a.args.Tools.Freeze()
 
 	totalChanged := len(a.changes)
-	reviewCount := a.countReviewable(a.changes)
+	scope := a.reviewScope()
+	if a.args.OnReviewScope != nil {
+		a.args.OnReviewScope(scope)
+	}
+	reviewCount := scope.Files
 	fmt.Fprintf(console.Out(), "[ccr] %d file(s) changed, reviewing %d with %d project context file(s) in %s\n",
 		totalChanged, reviewCount, a.contextFileCount, a.args.RepoDir)
 
@@ -1258,16 +1270,15 @@ func (a *Runner) resolveSystemRule(path string) string {
 	return a.args.SystemRule.Resolve(path)
 }
 
-// countReviewable counts selected targets, including deleted source files.
-func (a *Runner) countReviewable(changes []change.Change) int {
-	count := 0
-	for _, d := range changes {
-		if !a.shouldReview(d) {
-			continue
+func (a *Runner) reviewScope() ReviewScope {
+	var scope ReviewScope
+	for _, d := range a.changes {
+		if a.shouldReview(d) {
+			scope.Files++
+			scope.ChangedLines += d.Insertions + d.Deletions
 		}
-		count++
 	}
-	return count
+	return scope
 }
 
 // shouldReview applies the filter algorithm via whyExcluded.

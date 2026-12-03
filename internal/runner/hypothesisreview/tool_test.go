@@ -46,7 +46,7 @@ func TestUnverifiedExternalEvidenceRejectsSupportedAssessment(t *testing.T) {
 	checkpoint, handled := hook.HandleTool(context.Background(), harness.ToolRequest{
 		Tool: SubmitAssessment,
 		Args: map[string]any{
-			"support": "supported", "attribution": "caused", "value": "actionable",
+			"support": "supported", "severity": "medium", "attribution": "caused", "value": "actionable",
 			"novelty": "new", "reason": "external behavior would trigger the issue",
 			"evidence": []any{"a.go:10"},
 		},
@@ -113,6 +113,21 @@ func TestAssessmentHookBindsCurrentHypothesisAndLastValidWins(t *testing.T) {
 	}
 	if len(submissions) != 2 || !submissions[1].Replaced {
 		t.Fatalf("submission trail = %+v", submissions)
+	}
+}
+
+func TestSupportedClaimRequiresVerifiedSeverity(t *testing.T) {
+	args := map[string]any{
+		"support": "supported", "attribution": "caused", "value": "actionable",
+		"novelty": "new", "reason": "changed boundary", "evidence": []any{"a.go:10"},
+	}
+	for _, level := range []string{"", "unknown", "important"} {
+		if level != "" {
+			args["severity"] = level
+		}
+		if _, problem := ParseAssessment(args); problem == "" {
+			t.Errorf("accepted supported claim with severity %q", level)
+		}
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
 var SubmitHypothesis = tool.Named("submit_hypothesis")
@@ -77,7 +78,7 @@ func HypothesisToolDef() llm.ToolDef {
 					},
 					"severity": map[string]any{
 						"type": "string",
-						"enum": []string{"critical", "high", "medium", "low"},
+						"enum": unit.Severities(),
 					},
 				},
 				"required": []string{

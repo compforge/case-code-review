@@ -59,7 +59,7 @@ func suspicion(id string) *agentgo.LLMResponse {
 }
 func confirmed() *agentgo.LLMResponse {
 	return reviewCall("assessment", "submit_assessment", map[string]any{
-		"support": "supported", "attribution": "caused", "value": "actionable", "novelty": "new",
+		"support": "supported", "severity": "medium", "attribution": "caused", "value": "actionable", "novelty": "new",
 		"reason": "Unit diff proves the changed assignment", "evidence": []string{"a.go:4"},
 	})
 }

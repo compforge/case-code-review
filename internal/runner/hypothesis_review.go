@@ -111,7 +111,7 @@ func (a *Runner) persistAssessmentSubmission(
 		"replaced":         submission.Replaced,
 		"hypothesis_id":    assessment.HypothesisID,
 		"support":          assessment.Support, "attribution": assessment.Attribution,
-		"value": assessment.Value, "novelty": assessment.Novelty,
+		"severity": assessment.Severity, "value": assessment.Value, "novelty": assessment.Novelty,
 		"reason": assessment.Reason, "evidence": assessment.Evidence,
 		"evidence_receipts": assessment.EvidenceReceipts,
 		"reviewer_alias":    assessment.ReviewerAlias,
