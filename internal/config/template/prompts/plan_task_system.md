@@ -13,7 +13,7 @@ Strictly follow the JSON format below. Do not include any additional explanatory
   "change_summary": "A brief description of the purpose and scope of this code change",
   "leads": [
     {
-      "severity": "high|medium|low",
+      "severity": "critical|high|medium|low",
       "description": "A concrete suspected failure mechanism, trigger, and potential impact",
       "tool_guidance": [
         {
@@ -28,10 +28,11 @@ Strictly follow the JSON format below. Do not include any additional explanatory
 
 ## Analysis Rules
 1. **Scope**: Only analyze newly added and modified code; ignore deleted code
-2. **Ordering**: The leads list must be sorted by severity in descending order (high → medium → low)
+2. **Ordering**: The leads list must be sorted by severity in descending order (critical → high → medium → low)
 3. **Severity Definitions**:
-   - `high`: May cause security vulnerabilities, data loss, system crashes, or critical functional failures
-   - `medium`: May affect performance, maintainability, or involve potential edge-case problems
+   - `critical`: Severe production correctness or security failure, such as irreversible data loss
+   - `high`: Significant functional defect with a concrete trigger and impact
+   - `medium`: Bounded impact, including missing regression coverage for a changed contract or edge case
    - `low`: Code style, readability, or non-critical best practice suggestions
 4. **Tool Usage**: Tools are for reference purposes only and must not be actually invoked; describe the calling intent within tool_guidance
 5. **Divergence without speculation**: Consider multiple mechanisms, but every lead must be tied to changed code and have a plausible trigger and impact

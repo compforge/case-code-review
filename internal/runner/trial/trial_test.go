@@ -9,7 +9,7 @@ import (
 )
 
 func TestRunRequiresEveryDeliveryGateAndDiffReceipt(t *testing.T) {
-	approved := unitreview.Hypothesis{Path: "a.go", Content: "real issue", ExistingCode: "x"}
+	approved := unitreview.Hypothesis{Severity: "high", Path: "a.go", Content: "real issue", ExistingCode: "x"}
 	approved.ID = unitreview.IDFor(approved)
 	lowValue := unitreview.Hypothesis{Path: "a.go", Content: "minor issue", ExistingCode: "y"}
 	lowValue.ID = unitreview.IDFor(lowValue)
@@ -20,20 +20,20 @@ func TestRunRequiresEveryDeliveryGateAndDiffReceipt(t *testing.T) {
 		[]unitreview.Hypothesis{approved, lowValue, missing},
 		[]hypothesisreview.Assessment{
 			{
-				HypothesisID: approved.ID, Support: hypothesisreview.Supported,
+				HypothesisID: approved.ID, Support: hypothesisreview.Supported, Severity: "medium",
 				Attribution: hypothesisreview.Caused, Value: hypothesisreview.Actionable, Novelty: hypothesisreview.Novel,
 				Evidence:         []string{"a.go:10"},
 				EvidenceReceipts: []hypothesisreview.EvidenceReceipt{{Kind: "diff", Ref: "a.go"}},
 			},
 			{
-				HypothesisID: lowValue.ID, Support: hypothesisreview.Supported,
+				HypothesisID: lowValue.ID, Support: hypothesisreview.Supported, Severity: "medium",
 				Attribution: hypothesisreview.Caused, Value: hypothesisreview.LowValue, Novelty: hypothesisreview.Novel,
 				Evidence:         []string{"a.go:20"},
 				EvidenceReceipts: []hypothesisreview.EvidenceReceipt{{Kind: "diff", Ref: "a.go"}},
 			},
 		})
 	findings, decisions := Run([]unit.Unit{reviewUnit})
-	if len(findings) != 1 || findings[0].Content != approved.Content {
+	if len(findings) != 1 || findings[0].Content != approved.Content || findings[0].Severity != "medium" {
 		t.Fatalf("unexpected findings: %+v", findings)
 	}
 	if len(decisions) != 3 {
@@ -55,7 +55,7 @@ func TestRunDeduplicatesClaimFingerprintWithoutLosingUnitOccurrences(t *testing.
 
 	assessmentFor := func(id string) hypothesisreview.Assessment {
 		return hypothesisreview.Assessment{
-			HypothesisID: id, Support: hypothesisreview.Supported,
+			HypothesisID: id, Support: hypothesisreview.Supported, Severity: "medium",
 			Attribution: hypothesisreview.Caused, Value: hypothesisreview.Actionable,
 			Novelty: hypothesisreview.Novel, Evidence: []string{"a.go:1"},
 			EvidenceReceipts: []hypothesisreview.EvidenceReceipt{{Kind: "diff", Ref: "a.go"}},
@@ -81,7 +81,7 @@ func TestGateDecidesFindingBeforeTheRunFinishes(t *testing.T) {
 	hypothesis.ID = unitreview.IDFor(hypothesis)
 	reviewUnit := trialUnit("u-1", []unitreview.Hypothesis{hypothesis}, nil)
 	assessment := hypothesisreview.Assessment{
-		HypothesisID: hypothesis.ID, Support: hypothesisreview.Supported,
+		HypothesisID: hypothesis.ID, Support: hypothesisreview.Supported, Severity: "medium",
 		Attribution: hypothesisreview.Caused, Value: hypothesisreview.Actionable,
 		Novelty: hypothesisreview.Novel, Evidence: []string{"a.go:1"},
 		EvidenceReceipts: []hypothesisreview.EvidenceReceipt{{Kind: "diff", Ref: "a.go"}},
@@ -113,7 +113,7 @@ func trialUnit(id string, hypotheses []unitreview.Hypothesis, assessments []hypo
 func TestPassesRejectsModelEvidenceWithoutReceipt(t *testing.T) {
 	hypothesis := unitreview.Hypothesis{ID: "h-1", Path: "a.go"}
 	assessment := hypothesisreview.Assessment{
-		Support: hypothesisreview.Supported, Attribution: hypothesisreview.Caused,
+		Support: hypothesisreview.Supported, Severity: "medium", Attribution: hypothesisreview.Caused,
 		Value: hypothesisreview.Actionable, Novelty: hypothesisreview.Novel,
 		Evidence: []string{"a.go:10"},
 	}

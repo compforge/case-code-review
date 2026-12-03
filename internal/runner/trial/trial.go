@@ -37,7 +37,7 @@ func NewGate() *Gate {
 // Passes is the single delivery policy. A model judgment is not enough: the
 // reviewer must have read the hypothesis' diff, and all four gates must pass.
 func Passes(hypothesis unit.Hypothesis, assessment unit.Assessment) bool {
-	return assessment.Support == unit.Supported &&
+	return unit.ValidSeverity(assessment.Severity) && assessment.Support == unit.Supported &&
 		assessment.Attribution == unit.Caused &&
 		assessment.Value == unit.Actionable &&
 		assessment.Novelty == unit.Novel &&
@@ -80,6 +80,7 @@ func (g *Gate) evaluate(
 		g.delivered[fingerprint] = true
 		decision.Delivered = true
 		delivered = unitreview.FindingFor(hypothesis)
+		delivered.Severity = assessment.Severity
 		g.findings = append(g.findings, deliveredFinding{
 			hypothesisID: hypothesis.ID, finding: delivered,
 		})

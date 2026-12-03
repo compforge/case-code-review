@@ -3,6 +3,7 @@ package unit
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -164,8 +165,14 @@ type EvidenceReceipt struct {
 	Ref        string `json:"ref"`
 }
 
+// Severities is the ordered vocabulary shared by the review stages.
+func Severities() []string { return []string{"critical", "high", "medium", "low"} }
+
+func ValidSeverity(level string) bool { return slices.Contains(Severities(), level) }
+
 // Assessment is Review 2's current judgment of one Unit-owned Hypothesis.
 type Assessment struct {
+	Severity         string            `json:"severity,omitempty"`
 	HypothesisID     string            `json:"hypothesis_id"`
 	Support          Support           `json:"support"`
 	Attribution      Attribution       `json:"attribution"`

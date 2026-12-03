@@ -147,12 +147,16 @@ func (h *AssessmentHook) Accept(assessment Assessment, alias string) AssessmentS
 
 func ParseAssessment(args map[string]any) (Assessment, string) {
 	assessment := Assessment{
+		Severity:    strings.ToLower(stringValue(args, "severity")),
 		Support:     Support(strings.ToLower(stringValue(args, "support"))),
 		Attribution: Attribution(strings.ToLower(stringValue(args, "attribution"))),
 		Value:       DeliveryValue(strings.ToLower(stringValue(args, "value"))),
 		Novelty:     Novelty(strings.ToLower(stringValue(args, "novelty"))),
 		Reason:      stringValue(args, "reason"),
 		Evidence:    stringSlice(args["evidence"]),
+	}
+	if (assessment.Support == Supported || args["severity"] != nil) && !unit.ValidSeverity(assessment.Severity) {
+		return Assessment{}, "Error: supported claims require a verified severity: critical, high, medium, or low"
 	}
 	if assessment.Reason == "" || !validSupport(assessment.Support) ||
 		!validAttribution(assessment.Attribution) || !validValue(assessment.Value) ||
@@ -189,6 +193,10 @@ func AssessmentToolDef() llm.ToolDef {
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"severity": map[string]any{
+						"type": "string", "enum": unit.Severities(),
+						"description": "For supported claims, report the severity justified by the verified impact.",
+					},
 					"support": map[string]any{
 						"type":        "string",
 						"enum":        []string{string(Supported), string(Contradicted), string(Insufficient)},

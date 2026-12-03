@@ -58,15 +58,15 @@ func TestProjectFilesBecomeContextInsteadOfUnits(t *testing.T) {
 	a := &Runner{
 		args: Args{RepoDir: repo},
 		changes: []change.Change{
-			{NewPath: "backend/app.py"},
+			{NewPath: "backend/app.py", Insertions: 5, Deletions: 7},
 			{NewPath: "backend/pyproject.toml"},
-			{NewPath: "backend/uv.lock"},
+			{NewPath: "backend/uv.lock", Insertions: 2000},
 		},
 	}
 	prepareSelectionFixture(t, a)
 
-	if got := a.countReviewable(a.changes); got != 1 {
-		t.Fatalf("reviewable files = %d, want only app.py", got)
+	if got := a.reviewScope(); got != (ReviewScope{Files: 1, ChangedLines: 12}) {
+		t.Fatalf("scope = %+v, want only app.py with 12 changed lines", got)
 	}
 	preview := a.buildPreview()
 	if preview.ReviewableCount != 1 || preview.ContextCount != 2 || preview.ExcludedCount != 0 {
@@ -107,7 +107,7 @@ func TestTypeScriptProjectFilesBecomeContextInsteadOfUnits(t *testing.T) {
 	}
 	prepareSelectionFixture(t, a)
 
-	if got := a.countReviewable(a.changes); got != 1 {
+	if got := a.reviewScope().Files; got != 1 {
 		t.Fatalf("reviewable files = %d, want only src/main.ts", got)
 	}
 	preview := a.buildPreview()

@@ -57,6 +57,10 @@ Judge each axis independently; do not compress them into one confidence score.
 
 Use `read_base_files` whenever attribution is not already decisive from an added-file diff.
 
+### Severity
+
+Grade the demonstrated impact: critical for a severe production correctness or security failure (for example, irreversible data loss); high for a significant functional defect; medium for bounded impact, including a verified gap in tests of a changed contract or boundary; low for a small, actionable improvement. If the implementation itself fails, grade its actual impact. For a supported claim, submit your own severity and explain any change to the proposed level in the assessment reason. Check that the anchor is in the subject file and look for counterexamples in related files, including tests invoked outside that file.
+
 ### Delivery value
 
 - `actionable`: a concrete defect a developer should fix.

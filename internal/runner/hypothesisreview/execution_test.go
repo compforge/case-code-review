@@ -26,7 +26,7 @@ func TestAssessmentToolRunsThroughHarnessWithoutRegistryProvider(t *testing.T) {
 	hypothesis.ID = unitreview.IDFor(hypothesis)
 	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
 		reviewToolResponse("call-1", SubmitAssessment.Name(), `{
-			"support":"supported",
+			"support":"supported","severity":"medium",
 			"attribution":"caused",
 			"value":"actionable",
 			"novelty":"new",
@@ -94,7 +94,7 @@ func TestReviewCanAssessFromRetainedUnitSnapshotsWithoutReadingAgain(t *testing.
 	})
 	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
 		reviewToolResponse("call-1", SubmitAssessment.Name(), `{
-			"support":"supported","attribution":"caused",
+			"support":"supported","severity":"medium","attribution":"caused",
 			"value":"actionable","novelty":"new","reason":"Unit evidence proves it",
 			"evidence":["a.go:1"]
 		}`),
@@ -171,7 +171,7 @@ func TestReviewExternalBoundaryForcesInsufficientAssessment(t *testing.T) {
 	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
 		reviewToolResponse("external-1", WebSearch.Name(), `{"query":"provider state x contract"}`),
 		reviewToolResponse("submit-supported", SubmitAssessment.Name(), `{
-			"support":"supported","attribution":"caused","value":"actionable",
+			"support":"supported","severity":"medium","attribution":"caused","value":"actionable",
 			"novelty":"new","reason":"the external state triggers the issue",
 			"evidence":["adapter.go:10"]
 		}`),
