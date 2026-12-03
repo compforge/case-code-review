@@ -125,7 +125,7 @@ func runReview(args []string) error {
 		GitRunner:             cc.GitRunner,
 		Features:              features,
 		Version:               versionString(),
-		OnReviewScope:         stream.reviewScope,
+		OnStats:               stream.stats,
 		OnFinding: func(comment finding.Finding) {
 			if stream != nil {
 				stream.finding(comment)

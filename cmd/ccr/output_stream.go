@@ -14,15 +14,15 @@ import (
 )
 
 type jsonlEvent struct {
-	Type        string              `json:"type"`
-	Sequence    int64               `json:"sequence"`
-	Version     string              `json:"version,omitempty"`
-	SessionID   string              `json:"session_id,omitempty"`
-	SessionPath string              `json:"session_path,omitempty"`
-	Scope       *runner.ReviewScope `json:"scope,omitempty"`
-	Finding     *finding.Finding    `json:"finding,omitempty"`
-	Warning     *runner.Warning     `json:"warning,omitempty"`
-	Result      *jsonOutput         `json:"result,omitempty"`
+	Type        string           `json:"type"`
+	Sequence    int64            `json:"sequence"`
+	Version     string           `json:"version,omitempty"`
+	SessionID   string           `json:"session_id,omitempty"`
+	SessionPath string           `json:"session_path,omitempty"`
+	Stats       *runner.Stats    `json:"stats,omitempty"`
+	Finding     *finding.Finding `json:"finding,omitempty"`
+	Warning     *runner.Warning  `json:"warning,omitempty"`
+	Result      *jsonOutput      `json:"result,omitempty"`
 }
 
 // jsonlEmitter serializes callback events from concurrent Review 2 lanes into
@@ -64,8 +64,8 @@ func (e *jsonlEmitter) start(sh *recording.Review) {
 	e.emit(event)
 }
 
-func (e *jsonlEmitter) reviewScope(scope runner.ReviewScope) {
-	e.emit(jsonlEvent{Type: "review_scope", Scope: &scope})
+func (e *jsonlEmitter) stats(stats runner.Stats) {
+	e.emit(jsonlEvent{Type: "review_stats", Stats: &stats})
 }
 
 func (e *jsonlEmitter) finding(value finding.Finding) {

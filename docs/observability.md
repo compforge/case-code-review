@@ -191,7 +191,7 @@ Session schema 变更时同步 recorder、Viewer、export 和 fixture；历史�
 ### 流式交付不是 Session tail
 
 Session JSONL 是本地执行事实源，不是对外发布协议。需要在长时间 review 中尽早消费成熟 Finding 的调用方，
-使用 `ccr review --format jsonl` 读取 stdout 事件：`run_started` 建立运行身份，`finding` 只在 Trial、
+使用 `ccr review --format jsonl` 读取 stdout 事件：`run_started` 建立运行身份，`review_stats` 给出评审目标文件数、增删行数和组装后的 Unit 数，`finding` 只在 Trial、
 行号定位、身份标记和 Session 持久化完成后出现，`run_finished` 携带与普通 JSON 模式相同的最终结果。
 调用方不应 tail Session 文件推断交付，因为其中还包含未通过 Trial 的中间事实和可能变化的内部记录。
 

@@ -51,7 +51,7 @@ func TestJSONLEmitterWritesOrderedEvents(t *testing.T) {
 	var output bytes.Buffer
 	emitter := newJSONLEmitter(&output)
 	emitter.start(&recording.Review{SessionID: "session-1", RepoDir: "/repo"})
-	emitter.reviewScope(runner.ReviewScope{Files: 20, ChangedLines: 450})
+	emitter.stats(runner.Stats{FileCount: 20, ChangedLines: 450, UnitCount: 12})
 	emitter.finding(finding.Finding{Path: "a.go", Content: "bug", Fingerprint: "abc123", Severity: "high"})
 	emitter.finish(jsonOutput{
 		Status: "completed_with_warnings", Version: Version,
@@ -67,14 +67,14 @@ func TestJSONLEmitterWritesOrderedEvents(t *testing.T) {
 	if len(lines) != 5 {
 		t.Fatalf("event lines = %d, want 5\n%s", len(lines), output.String())
 	}
-	wantTypes := []string{"run_started", "review_scope", "finding", "warning", "run_finished"}
+	wantTypes := []string{"run_started", "review_stats", "finding", "warning", "run_finished"}
 	for i, line := range lines {
 		var event jsonlEvent
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			t.Fatalf("line %d is not JSON: %v", i, err)
 		}
-		if event.Type == "review_scope" && (event.Scope == nil || *event.Scope != (runner.ReviewScope{Files: 20, ChangedLines: 450})) {
-			t.Fatalf("unexpected review scope: %+v", event.Scope)
+		if event.Type == "review_stats" && (event.Stats == nil || *event.Stats != (runner.Stats{FileCount: 20, ChangedLines: 450, UnitCount: 12})) {
+			t.Fatalf("unexpected review stats: %+v", event.Stats)
 		}
 		if event.Type == "finding" && (event.Finding == nil || event.Finding.Severity != "high") {
 			t.Fatalf("unexpected finding severity: %+v", event.Finding)
