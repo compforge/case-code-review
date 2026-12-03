@@ -65,8 +65,8 @@ func TestProjectFilesBecomeContextInsteadOfUnits(t *testing.T) {
 	}
 	prepareSelectionFixture(t, a)
 
-	if got := a.reviewScope(); got != (ReviewScope{Files: 1, ChangedLines: 12}) {
-		t.Fatalf("scope = %+v, want only app.py with 12 changed lines", got)
+	if got := a.diffStats(); got != (Stats{FileCount: 1, ChangedLines: 12}) {
+		t.Fatalf("stats = %+v, want only app.py with 12 changed lines", got)
 	}
 	preview := a.buildPreview()
 	if preview.ReviewableCount != 1 || preview.ContextCount != 2 || preview.ExcludedCount != 0 {
@@ -107,7 +107,7 @@ func TestTypeScriptProjectFilesBecomeContextInsteadOfUnits(t *testing.T) {
 	}
 	prepareSelectionFixture(t, a)
 
-	if got := a.reviewScope().Files; got != 1 {
+	if got := a.diffStats().FileCount; got != 1 {
 		t.Fatalf("reviewable files = %d, want only src/main.ts", got)
 	}
 	preview := a.buildPreview()

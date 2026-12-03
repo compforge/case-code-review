@@ -29,9 +29,15 @@ func TestPipelineTimelineCoversFormationReviewAndTrial(t *testing.T) {
 	a := New(Args{RepoDir: history.RepoDir, Session: history, ChatModel: &budgetClient{}, MaxConcurrency: 1,
 		Template: template.Template{MainTask: template.LlmConversation{Messages: []template.ChatMessage{{Role: "user", Content: "review {{diff}}"}}}, MaxTokens: 10000, MaxToolRequestTimes: 2},
 	})
+	var observed []Stats
+	a.args.OnStats = func(stats Stats) { observed = append(observed, stats) }
 	a.changes = []change.Change{goDiff("p.go", 1)}
+	a.changes[0].Insertions, a.changes[0].Deletions = 4, 3
 	if _, err := a.dispatchUnits(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if len(observed) != 1 || observed[0] != (Stats{FileCount: 1, ChangedLines: 7, UnitCount: 1}) {
+		t.Fatalf("stats after formation = %+v", observed)
 	}
 	history.Finalize()
 	snapshot := readFinishedTimeline(t, history)

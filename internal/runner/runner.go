@@ -49,9 +49,10 @@ import (
 // Warning is the non-fatal execution warning exposed by Runner.
 type Warning = harness.Warning
 
-// ReviewScope measures selected diff targets before any findings are emitted.
-type ReviewScope struct {
-	Files        int   `json:"files"`
+// Stats describes the selected diff and formed Units before Unit Review starts.
+type Stats struct {
+	FileCount    int   `json:"file_count"`
+	UnitCount    int   `json:"unit_count"`
 	ChangedLines int64 `json:"changed_lines"`
 }
 
@@ -157,7 +158,7 @@ type Args struct {
 	// session manifest so transcripts self-describe which build produced them.
 	Version string
 
-	OnReviewScope func(ReviewScope)
+	OnStats func(Stats)
 
 	// OnFinding observes a Finding only after Trial, line relocation, identity
 	// tagging, and session persistence. Callbacks may run concurrently because
@@ -371,34 +372,6 @@ func (a *Runner) Run(ctx context.Context) (findings []finding.Finding, runErr er
 	a.injectDiffMap()
 	a.args.Tools.Freeze()
 
-	totalChanged := len(a.changes)
-	scope := a.reviewScope()
-	if a.args.OnReviewScope != nil {
-		a.args.OnReviewScope(scope)
-	}
-	reviewCount := scope.Files
-	fmt.Fprintf(console.Out(), "[ccr] %d file(s) changed, reviewing %d with %d project context file(s) in %s\n",
-		totalChanged, reviewCount, a.contextFileCount, a.args.RepoDir)
-
-	if reviewCount == 0 {
-		a.changes = a.filterDiffs(a.changes)
-		if a.contextFileCount > 0 {
-			fmt.Fprintf(console.Out(), "[ccr] No Unit Review targets; %d project context file(s) changed. Skipping review.\n", a.contextFileCount)
-		} else {
-			fmt.Fprintln(console.Out(), "[ccr] No supported files changed. Skipping review.")
-		}
-		telemetry.Event(ctx, "no.files.changed")
-		return []finding.Finding{}, nil
-	}
-
-	telemetry.Event(ctx, "review.started",
-		telemetry.AnyToAttr("file.count", totalChanged),
-		telemetry.AnyToAttr("review.count", reviewCount),
-		telemetry.AnyToAttr("repo.dir", a.args.RepoDir))
-
-	// Record file count metric.
-	telemetry.RecordFilesReviewed(ctx, int64(reviewCount))
-
 	// Step 2: Dispatch per-unit reviews concurrently
 	comments, err := a.dispatchUnits(ctx)
 	if len(comments) > 0 {
@@ -551,14 +524,37 @@ func (a *Runner) injectDiffMap() {
 
 // dispatchUnits runs the Plan + Main phases for each review Unit concurrently.
 func (a *Runner) dispatchUnits(ctx context.Context) ([]finding.Finding, error) {
+	totalChanged := len(a.changes)
+	stats := a.diffStats()
+	fmt.Fprintf(console.Out(), "[ccr] %d file(s) changed, reviewing %d with %d project context file(s) in %s\n",
+		totalChanged, stats.FileCount, a.contextFileCount, a.args.RepoDir)
+
+	if stats.FileCount == 0 {
+		if a.args.OnStats != nil {
+			a.args.OnStats(stats)
+		}
+		a.changes = a.filterDiffs(a.changes)
+		if a.contextFileCount > 0 {
+			fmt.Fprintf(console.Out(), "[ccr] No Unit Review targets; %d project context file(s) changed. Skipping review.\n", a.contextFileCount)
+		} else {
+			fmt.Fprintln(console.Out(), "[ccr] No supported files changed. Skipping review.")
+		}
+		telemetry.Event(ctx, "no.files.changed")
+		return []finding.Finding{}, nil
+	}
+
+	telemetry.Event(ctx, "review.started",
+		telemetry.AnyToAttr("file.count", totalChanged),
+		telemetry.AnyToAttr("review.count", stats.FileCount),
+		telemetry.AnyToAttr("repo.dir", a.args.RepoDir))
+
+	// Record file count metric.
+	telemetry.RecordFilesReviewed(ctx, int64(stats.FileCount))
+
 	startTime := time.Now()
 	defer func() {
 		telemetry.RecordReviewDuration(ctx, time.Since(startTime))
 	}()
-
-	if len(a.changes) == 0 {
-		return nil, fmt.Errorf("no review targets selected")
-	}
 
 	// Locate selected edits in their source versions, then form bounded Units.
 	// The fan-out machinery below is granularity-agnostic.
@@ -567,6 +563,10 @@ func (a *Runner) dispatchUnits(ctx context.Context) ([]finding.Finding, error) {
 	finishFormation(err)
 	if err != nil {
 		return nil, err
+	}
+	stats.UnitCount = len(units)
+	if a.args.OnStats != nil {
+		a.args.OnStats(stats)
 	}
 	a.persistFormedUnits(formationCtx, units)
 	unitByID := make(map[string]unit.Unit, len(units))
@@ -1270,15 +1270,15 @@ func (a *Runner) resolveSystemRule(path string) string {
 	return a.args.SystemRule.Resolve(path)
 }
 
-func (a *Runner) reviewScope() ReviewScope {
-	var scope ReviewScope
+func (a *Runner) diffStats() Stats {
+	var stats Stats
 	for _, d := range a.changes {
 		if a.shouldReview(d) {
-			scope.Files++
-			scope.ChangedLines += d.Insertions + d.Deletions
+			stats.FileCount++
+			stats.ChangedLines += d.Insertions + d.Deletions
 		}
 	}
-	return scope
+	return stats
 }
 
 // shouldReview applies the filter algorithm via whyExcluded.

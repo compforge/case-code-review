@@ -11,6 +11,8 @@ CCR 用公检法的分工串起一次评审。公安沿改动追查具体问题�
 
 ![从变更到 Finding 的评审流程](review-pipeline.svg)
 
+JSONL 流在 Unit 组装完成、R1 开始前发出一次 `review_stats`。`stats.file_count` 是选为评审目标的 diff 文件数，`stats.changed_lines` 是这些文件新增与删除的行数之和，`stats.unit_count` 是组装得到的 Unit 数。没有评审目标时，三个值均为 0。
+
 ## R1 公安侦查 Unit Review
 
 R1 在一个 Unit 内筛查值得独立复核的线索（lead）。形成可证伪的主张后即可提交，仍待核实的部分写入 uncertainty。
@@ -694,5 +696,3 @@ wrap-up 只在接近上限时以文本提示注入，工具仍然可用；模型
 - [Unit 与评审上下文](unit-model.md)
 - [Harness 执行机制](harness.md)
 - [可观测性](observability.md) · [评测与回放](../eval/README.md)
-
-JSONL 流在文件筛选完成后、首条 finding 之前发出 `review_scope`。其中 `scope.files` 是本次评审目标文件数，`scope.changed_lines` 是这些文件新增行与删除行之和。调用方可据此选择评论发布策略。
