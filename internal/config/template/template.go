@@ -48,6 +48,9 @@ type ScanTemplate struct {
 //go:embed task_template.json prompts/*
 var templateFS embed.FS
 
+//go:embed severity.json
+var severityGuide string
+
 //go:embed scan_template.json
 var defaultScanTemplate []byte
 
@@ -75,6 +78,11 @@ type templateManifest struct {
 	HypothesisReviewTask  *manifestConversation `json:"HYPOTHESIS_REVIEW_TASK,omitempty"`
 }
 
+// +spec=`Plan, R1, R2 and Scan grade findings with the same embedded severity criteria`
+func withSeverityGuide(prompt string) string {
+	return strings.ReplaceAll(prompt, "{{severity_guide}}", strings.TrimSpace(severityGuide))
+}
+
 func resolveConversation(m manifestConversation) (LlmConversation, error) {
 	conv := LlmConversation{Timeout: m.Timeout, ReasoningEffort: m.ReasoningEffort}
 	conv.Messages = make([]ChatMessage, len(m.Messages))
@@ -85,7 +93,7 @@ func resolveConversation(m manifestConversation) (LlmConversation, error) {
 		}
 		conv.Messages[i] = ChatMessage{
 			Role:    mm.Role,
-			Content: strings.TrimRight(string(data), "\r\n"),
+			Content: withSeverityGuide(strings.TrimRight(string(data), "\r\n")),
 		}
 	}
 	return conv, nil
@@ -143,6 +151,9 @@ func LoadScanDefault() (*ScanTemplate, error) {
 	var tpl ScanTemplate
 	if err := json.Unmarshal(defaultScanTemplate, &tpl); err != nil {
 		return nil, fmt.Errorf("unmarshal default scan template: %w", err)
+	}
+	for i, msg := range tpl.MainTask.Messages {
+		tpl.MainTask.Messages[i].Content = withSeverityGuide(msg.Content)
 	}
 	return &tpl, nil
 }

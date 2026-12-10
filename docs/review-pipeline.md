@@ -115,7 +115,7 @@ receipt 是完整性机制，不是主流程中的领域对象。它随 Assessme
 合法 Assessment 一经接受即触发 Trial，其它 Unit 和 Lane 可继续执行。Trial decision 随完成
 时点持久化，并追加到来源 Unit。
 
-R1 提议 critical、high、medium 或 low。R2 按核实的影响定级。关键路径或边界测试不全是 medium 的典型情形。R3 将通过门禁的 Assessment 的 severity 写入 Finding；调用方决定如何发布。
+Plan、R1、R2 和全仓 Scan 共用内置的 [severity.json](../internal/config/template/severity.json)，每档包含判定条件和场景示例。R1 提议等级，R2 按核实的影响独立定级。R3 将通过门禁的 Assessment 的 severity 写入 Finding。调用方决定如何发布。
 
 Trial 不发起模型推理。只有 Assessment 同时满足以下条件才产出 Finding：
 
