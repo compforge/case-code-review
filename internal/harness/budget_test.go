@@ -11,7 +11,6 @@ import (
 	"github.com/compforge/agentgo"
 	agentcontext "github.com/compforge/agentgo/context"
 
-	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -55,7 +54,7 @@ func TestContextCountsToolArgumentsAndDoesNotDoubleCountCacheCreation(t *testing
 		t.Fatal(err)
 	}
 	manager := newContextManager(ExecutionSpec{ContextWindow: 20000}, nil)
-	view, err := manager.Compact(t.Context(), agentgo.TransformContext{Messages: []agentgo.AgentMessage{message}}, agentgo.CompactReasonThreshold)
+	view, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: []agentgo.AgentMessage{message}}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,8 +81,8 @@ func TestCompressionBudgetStopsBeforeCallingSummaryModel(t *testing.T) {
 	// Force the summary stage to ensure budget exhaustion is not swallowed as a
 	// best-effort compression failure followed by another main model request.
 	execution.contextManager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{ContextWindow: 100, ReserveTokens: 20,
-		Compactor: compactor.NewSummaryCompactor(compactor.SummaryConfig{Model: budget})})
-	_, err = execution.contextManager.Compact(t.Context(), agentgo.TransformContext{Messages: []agentgo.AgentMessage{msg.Text("user", strings.Repeat("source ", 2000)), msg.Text("assistant", "reviewed"), msg.Text("user", "continue")}}, agentgo.CompactReasonThreshold)
+		Compactor: agentcontext.NewSummaryCompactor(agentcontext.FullSummaryConfig{Model: budget, KeepRecentTokens: 1})})
+	_, err = execution.contextManager.Compact(t.Context(), agentgo.CompactInput{Messages: []agentgo.AgentMessage{msg.Text("user", strings.Repeat("source ", 2000)), msg.Text("assistant", "reviewed"), msg.Text("user", "continue")}}, agentgo.CompactReasonThreshold)
 	if !errors.Is(err, llm.ErrTokenBudget) || len(client.Requests()) != 1 {
 		t.Fatalf("compression error=%v calls=%d", err, len(client.Requests()))
 	}

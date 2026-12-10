@@ -97,7 +97,7 @@ type ExecutionSpec struct {
 	CompletionCheck         func(context.Context) (complete bool, guidance string)
 	CompressionSystemPrompt string
 	CompressionPrompt       string
-	CompressionUpdatePrompt string
+
 	CompressionPrefixPrompt string
 }
 
@@ -246,6 +246,7 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 		ThinkingLevel:            agentgo.ThinkingLevel(e.spec.ReasoningEffort),
 		MaxLengthRecoveries:      e.spec.MaxLengthRecoveries,
 		ContextManager:           e.contextManager,
+		Project:                  e.contextManager.Project,
 		ToolResultMessageFactory: e.toolResultMessage,
 		CommitContext:            e.replaceContext,
 		CommitMessage:            e.appendContext,

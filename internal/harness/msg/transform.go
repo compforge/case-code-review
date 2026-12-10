@@ -21,7 +21,7 @@ type sourceLine struct {
 // earlier owner cannot leave later messages pointing at absent evidence.
 // CCR fixes the review snapshot for an execution; snapshot/ref and exact line
 // text additionally prevent current/base or changed-content reuse.
-func TransformSource(input agentgo.TransformContext) []agentgo.AgentMessage {
+func TransformSource(input agentgo.ProjectInput) []agentgo.AgentMessage {
 	artifacts := Artifacts(input.Messages)
 	if input.Artifacts != nil {
 		artifacts = input.Artifacts.ListArtifacts()

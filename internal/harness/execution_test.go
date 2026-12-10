@@ -605,11 +605,11 @@ func TestBaselineFileDoesNotCoverCurrentFileRead(t *testing.T) {
 		t.Fatal("baseline result was not promoted")
 	}
 	manager := newContextManager(ExecutionSpec{FileDedupEnabled: true}, nil)
-	projection, err := manager.Compact(context.Background(), agentgo.TransformContext{Messages: []agentgo.AgentMessage{baseline}}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: []agentgo.AgentMessage{baseline}}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Transform(t.Context(), agentgo.TransformContext{Messages: projection.Messages}); err != nil {
+	if _, err := manager.Project(t.Context(), agentgo.ProjectInput{Messages: projection.Messages}); err != nil {
 		t.Fatal(err)
 	}
 	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); covered {
@@ -695,7 +695,7 @@ func TestSearchSymbolContextIsVisibleToFileReadDedup(t *testing.T) {
 		t.Fatalf("covered=%t result=%q visible=%#v", covered, result, manager.visibleFiles)
 	}
 
-	compacted, _ := search.Compact(0)
+	compacted, _ := search.(*msg.SearchBatch).Compact(0)
 	if files := visibleFilesIn([]agentgo.AgentMessage{compacted}); len(files) != 0 {
 		t.Fatalf("compacted search still exposed source ranges: %#v", files)
 	}
@@ -751,7 +751,7 @@ func TestContextCompactsOldestHistoryAndCommitsProjection(t *testing.T) {
 	}
 	full := agentcontext.EstimateTotal(messages)
 	tail := append([]agentgo.AgentMessage(nil), messages...)
-	compacted, _ := tail[len(tail)-1].Compact(0)
+	compacted, _ := tail[len(tail)-1].(*msg.File).Compact(0)
 	tail[len(tail)-1] = compacted
 	afterTail := agentcontext.EstimateTotal(tail)
 	limit := (full + afterTail) / 2
@@ -760,7 +760,7 @@ func TestContextCompactsOldestHistoryAndCommitsProjection(t *testing.T) {
 		FileEvictEnabled: true,
 	}, &scriptedClient{})
 
-	projection, err := manager.Compact(context.Background(), agentgo.TransformContext{Messages: messages}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -780,7 +780,7 @@ func TestContextCompactsOldestHistoryAndCommitsProjection(t *testing.T) {
 		t.Fatalf("oldest compaction = %q, want reference", text)
 	}
 
-	second, err := manager.Compact(context.Background(), agentgo.TransformContext{Messages: committed}, agentgo.CompactReasonThreshold)
+	second, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: committed}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -803,7 +803,9 @@ func TestMessagePriorityOverridesRecencyDuringCompaction(t *testing.T) {
 		ConfigurePriority(20)
 	messages := []agentgo.AgentMessage{low, high}
 
-	projected, err := agentcontext.NewMessageCompactor().Compact(context.Background(), agentgo.TransformContext{Messages: messages}, 0.75)
+	manager := newContextManager(ExecutionSpec{ContextWindow: agentcontext.EstimateTotal(messages) * 15 / 16, FileEvictEnabled: true}, &scriptedClient{})
+	result, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
+	projected := result.Messages
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -829,7 +831,7 @@ func TestContextFirstProjectionLetsFileChooseOutline(t *testing.T) {
 		ContextWindow:    full * 2,
 		FileEvictEnabled: true,
 	}, &scriptedClient{})
-	fullProjection, err := roomy.Compact(context.Background(), agentgo.TransformContext{Messages: messages}, agentgo.CompactReasonThreshold)
+	fullProjection, err := roomy.Compact(context.Background(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -839,7 +841,7 @@ func TestContextFirstProjectionLetsFileChooseOutline(t *testing.T) {
 	}
 
 	outlineMessages := append([]agentgo.AgentMessage(nil), messages...)
-	outline, _ := outlineMessages[2].Compact(0.9)
+	outline, _ := file.Compact(0.9)
 	outlineMessages[2] = outline
 	afterOutline := agentcontext.EstimateTotal(outlineMessages)
 	limit := (full + afterOutline) / 2
@@ -848,7 +850,7 @@ func TestContextFirstProjectionLetsFileChooseOutline(t *testing.T) {
 		FileEvictEnabled: true,
 	}, &scriptedClient{})
 
-	projection, err := manager.Compact(context.Background(), agentgo.TransformContext{Messages: messages}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}

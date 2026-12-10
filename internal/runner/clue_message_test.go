@@ -25,7 +25,7 @@ func TestClueMessageProjectionRetainsProvenanceAndRebuildsCoverage(t *testing.T)
 			t.Fatalf("document identity: %d", len(manager.ListArtifacts()))
 		}
 		project := func(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
-			return msg.TransformMaterials(agentgo.TransformContext{Messages: messages, Artifacts: manager})
+			return msg.TransformMaterials(agentgo.ProjectInput{Messages: messages, Artifacts: manager})
 		}
 		view := project(input)
 		if strings.Contains(view[1].TextContent(), text) || !strings.Contains(view[1].TextContent(), "other.go::Run") || !strings.Contains(view[1].TextContent(), "used type docstring") {
@@ -81,7 +81,7 @@ func TestClueMessageCodecAndShortProjection(t *testing.T) {
 		t.Fatal("codec changed document identity")
 	}
 	a, b := newDocClueMessage("a", "", "", "ok"), newDocClueMessage("b", "", "", "ok")
-	view := msg.TransformMaterials(agentgo.TransformContext{Messages: []agentgo.AgentMessage{a, b}})
+	view := msg.TransformMaterials(agentgo.ProjectInput{Messages: []agentgo.AgentMessage{a, b}})
 	if len(view[1].TextContent()) > len(b.TextContent()) {
 		t.Fatal("reference expanded a short document")
 	}
@@ -131,7 +131,7 @@ func TestClueMessageRetainsKindAndDomainPolicy(t *testing.T) {
 		if len(manager.ListArtifacts()) != len(input) {
 			t.Fatal("artifact identity conflated different clue kinds")
 		}
-		view := msg.TransformMaterials(agentgo.TransformContext{Messages: input, Artifacts: manager})
+		view := msg.TransformMaterials(agentgo.ProjectInput{Messages: input, Artifacts: manager})
 		for _, m := range view {
 			if !strings.Contains(m.TextContent(), body) {
 				t.Fatal("different clue kinds were deduplicated")

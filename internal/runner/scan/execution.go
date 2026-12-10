@@ -95,7 +95,7 @@ func (e *scanExecutor) Run(
 		WrapUpAllowedTools:      []string{finding.CodeComment.Name()},
 		CompressionSystemPrompt: e.compressionSystemPrompt,
 		CompressionPrompt:       e.compressionPrompt,
-		CompressionUpdatePrompt: e.compressionPrompt,
+
 		CompressionPrefixPrompt: e.compressionPrompt,
 	})
 	if err != nil {

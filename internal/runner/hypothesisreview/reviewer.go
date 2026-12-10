@@ -150,7 +150,7 @@ func Review(
 		CompletionPrompt:        "The review is not complete until the current hypothesis has a valid assessment. Submit it with submit_assessment, using insufficient/unknown where evidence is incomplete.",
 		CompressionSystemPrompt: config.CompressionSystemPrompt,
 		CompressionPrompt:       config.CompressionPrompt,
-		CompressionUpdatePrompt: config.CompressionPrompt,
+
 		CompressionPrefixPrompt: config.CompressionPrompt,
 		LoopSession:             session,
 	})

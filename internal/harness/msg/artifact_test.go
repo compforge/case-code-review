@@ -68,10 +68,10 @@ func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 	input := []agentgo.AgentMessage{a, b}
 	withSourceManager(t, input, func(manager agentgo.ArtifactManager) {
 		project := func(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
-			return TransformSource(agentgo.TransformContext{Messages: messages, Artifacts: manager})
+			return TransformSource(agentgo.ProjectInput{Messages: messages, Artifacts: manager})
 		}
 		view := project(input)
-		standalone := TransformSource(agentgo.TransformContext{Messages: input})
+		standalone := TransformSource(agentgo.ProjectInput{Messages: input})
 		for i := range view {
 			if view[i].TextContent() != standalone[i].TextContent() {
 				t.Fatal("inventory changed existing projection policy")
@@ -115,7 +115,7 @@ func TestSourceRegistrationHandlesSearchAndConcurrentReads(t *testing.T) {
 		if !reflect.DeepEqual(manager.ListArtifacts(), expected) {
 			t.Fatal("parallel registration lost or duplicated material")
 		}
-		view := TransformSource(agentgo.TransformContext{Messages: []agentgo.AgentMessage{search, file}, Artifacts: manager})
+		view := TransformSource(agentgo.ProjectInput{Messages: []agentgo.AgentMessage{search, file}, Artifacts: manager})
 		if strings.Contains(view[1].TextContent(), "2|line 2\n") {
 			t.Fatal("search/read evidence was not shared")
 		}

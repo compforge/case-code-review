@@ -91,11 +91,7 @@ agentgo.Message / msg.File / msg.Diff / msg.SearchResult
    ── context lifecycle / ToMessage ──▶ agentgo.Message ── AgentGo/litellm ──▶ provider API
 ```
 
-Harness 外始终传入保留完整事实的消息。`Compact(expect)` 中的 ratio 只表达预算目标，不表达统一压缩档位；
-每个 domain message 根据自己的信息结构精细决定内容取舍并返回实际比例。例如 File 在
-source、outline、path 中选择，Diff 在完整 hunk、anchor、path 中选择，Search 还会单独保留无命中反证。
-ContextManager 只把 `expect` 交给消息，不理解任何消息的内部形态；每个 domain message 的 `ToMessage`
-只渲染自身已经选定的当前投影。
+Harness 接收完整的评审消息。CCR 在首次模型调用前可以按重要性将可重新读取的预加载材料缩为 outline 或 reference。进入工具循环后，按历史区间生成 checkpoint。领域消息的 `ToMessage()` 负责呈现已经选择的表示。
 可识别消息同时按当前投影暴露 AgentGo `ContextItem`，所以轨迹看到的是模型实际收到的
 `source / outline / reference`，而不是消息未经压缩时的原始档位。
 Harness 接收的始终是完整消息；只有 ContextManager 判断需要压缩时才产生投影副本。
@@ -129,7 +125,7 @@ provider 并行读取，并按请求顺序装回同一条结果。ContextManager
 
 进入模型上下文的单条工具结果最多 **32 KiB（UTF-8 字节）**。超限结果显式标注原始大小与
 缩小查询/读取范围的建议，并以 `ToolView` 保留 call ID 与原始 AgentMessage；`Raw()` 仍返回完整工具结果。
-截断视图不声明完整文件覆盖，后续读取仍可补齐源码。此上限作用于 Transform，不裁剪 Runner 收集的领域结果。
+截断视图不声明完整文件覆盖，后续读取仍可补齐源码。此上限作用于 Project，不裁剪 Runner 收集的领域结果。
 Session 的工具记录保留 provider 返回值，模型请求记录反映实际进入上下文的有界投影。
 
 `search_code` 在 provider 内先做批次合并：每条 query 保留顺序、文件、命中行号、空结果和错误；
@@ -147,7 +143,7 @@ Harness 从初始消息生成
 `SourceArtifact` 保存完整源码行，其身份包含 snapshot/ref、path 与正文；重叠范围和不同内容各自保留，
 并行工具无需覆盖共享的文件记录。材料字段支持 codec；Session 仍记录实际 prompt 与工具事实。
 
-`TransformContext` 向投影提供本次 Loop 的材料能力。登记表示拥有材料，可见覆盖仍需在每次请求中
+`ProjectInput` 向投影提供本次 Loop 的材料能力。登记表示拥有材料，可见覆盖仍需在每次请求中
 从实际正文重新计算；压缩后的引用不能仅凭库存宣称源码已展示。投影保留 Raw、错误结果和工具配对。
 LoopSession 保存终态中的材料值；每次 Loop 创建独立 Manager，不向 Runner 暴露 Manager。
 
@@ -172,29 +168,11 @@ Harness 通过 `MaterialMessage` 接口登记和投影材料，不依赖 Unit �
 AgentGo 的 ArtifactManager 管理运行材料，CCR 通过扩展点维护对象并定义用途。Artifact 提供材料和
 业务数据的独立身份，AgentMessage 记录它们在对话中的使用。模型可见覆盖以实际请求投影为准。
 
-ContextManager.Transform 与 dry-run 调用同一个纯投影函数，输入消息与 Artifact 值，输出请求视图。
-ContextManager.Transform 每次从当前 AgentMessage 基线生成请求视图，批次与历史使用同一套
-覆盖判断，raw 不变。临时引用不会提交到历史。Compact 按基线判断预算，Compactor 接收消息与材料准备态；AgentGo 接受压缩结果后，
-最终请求只执行一次 Transform，保证被引用正文被压缩后可以恢复展示。普通重试不重复压缩，overflow
-单独触发恢复。Sync 只同步已接受的基线，工具读取去重保留上一模型请求实际可见的覆盖，避免原始历史
-重新声明已被移出的源码可见。预算趋紧时调用 `compactor.ZoneCompactor`。接入层
-`context_compactor.go` 负责注入执行配置、模型和摘要 prompt；分区与压缩策略位于 `compactor` 包。
+CCR 通过 AgentGo 的 `LoopConfig.Project` 注册源码与材料投影。执行和 dry-run 共用 `ProjectContext`。阈值为上下文窗口的约 80%，由 AgentGo 按已组装的请求估算，包含 system、工具 schema 与投影后的消息。预算预览和摘要子请求可以重复投影，只有会话模型调用中的源码可以抑制后续重复读取。
 
-分区按消息职责和完整轮次计算，不在消息上维护可变 Zone：
+当达到阈值或 provider 报告 overflow 时，`compactor.ZoneCompactor` 选择历史段。当前任务、它声明的主 diff、system 消息和最近的完整 assistant/tool 轮次受到保护。新任务开始后，已完成任务的材料可以进入历史。首次调用前启用 `file_evict` 时，优先缩减可重新读取的低优先级预加载。其余情况下，CCR 将候选历史和相邻保留边界交给 AgentGo 的 `SummaryCompactor`，并把返回的半开区间映射回原始历史。
 
-- Fixed 保留 system 指令、当前任务消息的必要投影和该任务声明的必要材料（如目标 diff），源码使用独立消息承载。Hypothesis 的固定投影
-  保留待判断的主张和约束，原始内容仍可通过 Raw 追溯。
-- Active 保留最近的完整 assistant/tool 轮次，至少保护最新轮次，再按 token 预算向前扩展。
-  首次调用前的独立源码不属于工具轮次，允许选择 outline/reference 表示。
-- History 承载其余内容，先调用消息原生 Compact，再尝试工具结果裁剪、长文本裁剪和摘要。
-  同一历史段内先压低 Priority，同级先压旧内容；Priority 表达重要性，不替代活跃轮次保护。
-
-历史预算扣除 Fixed 与 Active 的实际占用。当前任务锚点保留原来的时间位置，摘要不跨越它；
-持续执行进入下一任务后，旧任务锚点进入历史区。
-`MessageCompactor`、`ToolResultCompactor`、`LightTrimCompactor`、`SummaryCompactor` 均由 CCR
-在 `compactor` 包实现，只处理传入的历史段，不再各自保留最近消息。MessageCompactor 同级先旧后新，
-不向 AgentGo 添加排序配置；摘要继续使用 AgentGo 的模型执行与 ContextSummary 契约。结果满足预算和工具配对约束后才交给 Engine 提交，保护区自身
-超限时明确报告预算不足；摘要失败不提交半成品。显式溢出恢复同样受保护区和窗口预算约束。
+AgentGo 负责 checkpoint 生成、工具配对校验与提交。摘要请求可复用会话前缀；投影丢失所需原文时由 AgentGo 改用原始 transcript。已接受的摘要可随原始材料恢复。遇到硬窗口限制或 overflow 且没有可缩减的历史时，CCR 将预算不足报告为 truncated。
 
 `context.zones` Operation 记录每区消息数、估算 token、执行策略、目标与结果，包括未达标的尝试；
 整体提交结果仍通过 AgentGo 的 `context_compacted` 事件记录。这里的 token 是上下文估算，实际调用
@@ -319,7 +297,7 @@ failover decisions; these facts do not prove production latency improvements.
 CCR uses `ModelExecutor.Call` for Loop, summary and auxiliary calls. The provider
 request uses streaming; the executor returns the final result and publishes
 incremental facts. Harness recording, output budgets and lossless tool argument
-repair run as model middleware. `TransformContext.ModelExecutor` and staged
+repair run as model middleware. `CompactInput.ModelExecutor` and staged
 artifacts pass through ContextManager and zone compaction explicitly. Summary
 progress never becomes a conversation message. The final system message gets a
 cache breakpoint unless explicitly configured; the provider decides whether caching is
