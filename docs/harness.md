@@ -210,6 +210,11 @@ partial/incomplete，不把空输出包装成成功；此前已被领域层接�
 默认 review 上下文为 200000 token，scan 为 58888，输出上限均为 16384；CLI 的
 `--max-completion-tokens` 可覆盖输出上限。未声明输出字段的自定义模板沿用其原 `MAX_TOKENS`。
 
+对话请求接近输入预算的 80% 时，AgentGo 在后台准备压缩候选，评审继续使用已接受的上下文。
+CCR 的 ZoneCompactor 保留任务指令、必要材料和最近的完整工具轮次，并摘要中间历史。超过输入预算时，
+AgentGo 优先尝试就绪候选，必要时同步压缩一次，重算后仍超限则以 truncated 结束。当前 Run 结束时取消
+还在运行的后台摘要，先收齐调用记录和已报告的 usage，再关闭 Run。
+
 模型返回的 reasoning 与可见正文分别保存。后续 assistant 工具调用消息保留 provider 的 reasoning
 字段，避免工具结果回传后丢失协议要求的思考内容；Session 按实际返回值记录这两部分。
 

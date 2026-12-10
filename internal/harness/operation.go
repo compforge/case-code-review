@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"path/filepath"
@@ -11,14 +12,16 @@ import (
 	"github.com/compforge/agentgo"
 	agentsession "github.com/compforge/agentgo/session"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	"github.com/qiankunli/case-code-review/internal/recording"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
 	"github.com/qiankunli/case-code-review/internal/telemetry"
 )
 
 // executionOperations translates runtime facts at the Harness boundary. Middleware
 // only propagates stage identity into actual calls; Event timestamps own timing.
-// The channel consumer owns these maps, including concurrent tool events.
+// The loop consumer and the background model observer share the stage index.
 type executionOperations struct {
+	mu       sync.Mutex
 	run      *agentsession.Run
 	ctx      context.Context
 	reviewID string
@@ -64,14 +67,16 @@ func (r *executionOperations) observe(ev agentgo.Event) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	var id, parent operation.ID
 	var name string
 	var begin bool
 	attributes := []operation.Attribute{{Key: "execution_id", Value: r.id}}
 	if ev.Execution != nil {
 		e := *ev.Execution
-		if e.Kind == agentgo.ExecutionKindCompact {
-			attributes = append(attributes, operation.Attribute{Key: "task_type", Value: "memory_compression_task"})
+		if e.Kind == agentgo.ExecutionKindCompact || (e.Kind == agentgo.ExecutionKindModel && e.ParentID != "") {
+			attributes = append(attributes, operation.Attribute{Key: "task_type", Value: recording.MemoryCompressionTask})
 		}
 		if r.run != nil {
 			attributes = append(attributes, operation.Attribute{Key: "session_ref", Value: r.run.Ref(e)})
@@ -87,7 +92,8 @@ func (r *executionOperations) observe(ev agentgo.Event) {
 		case agentgo.EventModelExecStart, agentgo.EventModelExecEnd:
 			id, name, begin = r.coordinate("model", e), "model.attempt", ev.Type == agentgo.EventModelExecStart
 		case agentgo.EventContextPrepareStart, agentgo.EventContextPrepareEnd:
-			id, name, begin = r.coordinate("context", e), "context."+string(ev.ContextOperation), ev.Type == agentgo.EventContextPrepareStart
+			name = "context." + string(ev.ContextOperation)
+			id, begin = r.coordinate(name, e), ev.Type == agentgo.EventContextPrepareStart
 		case agentgo.EventRetryWaitStart, agentgo.EventRetryWaitEnd:
 			id, name, begin = r.coordinate("retry", e), "retry.wait", ev.Type == agentgo.EventRetryWaitStart
 		case agentgo.EventToolQueued:
@@ -103,7 +109,7 @@ func (r *executionOperations) observe(ev agentgo.Event) {
 		default:
 			return
 		}
-		if begin && (ev.Type == agentgo.EventModelExecStart || ev.Type == agentgo.EventContextPrepareStart || ev.Type == agentgo.EventToolExecStart) {
+		if begin && (ev.Type == agentgo.EventModelExecStart || (ev.Type == agentgo.EventContextPrepareStart && ev.ContextOperation != agentgo.ContextProject) || ev.Type == agentgo.EventToolExecStart) {
 			r.parents[e.ID] = id
 		}
 		if ev.Tool != "" {

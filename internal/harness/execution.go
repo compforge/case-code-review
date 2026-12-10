@@ -55,10 +55,10 @@ type ExecutionSpec struct {
 	Events              EventSink
 	TurnContext         TurnContextProvider
 	MaxTurns            int
-	MaxTokens           int
+	MaxTokens           int // output limit for one completion
 	ReasoningEffort     string
 	MaxLengthRecoveries *int // nil retains AgentGo default; zero disables continuations
-	ContextWindow       int
+	ContextWindow       int  // input limit after reserving output capacity
 	FileDedupEnabled    bool
 	FileEvictEnabled    bool
 	WrapUpPrompt        string
@@ -247,13 +247,15 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 		MaxLengthRecoveries:      e.spec.MaxLengthRecoveries,
 		ContextManager:           e.contextManager,
 		Project:                  e.contextManager.Project,
+		CompactAt:                e.contextManager.compactAt,
+		MaxInputTokens:           e.contextManager.window,
 		ToolResultMessageFactory: e.toolResultMessage,
 		CommitContext:            e.replaceContext,
 		CommitMessage:            e.appendContext,
 		BeforeTurn:               e.beforeTurn,
 		StopAfterTool:            e.shouldStopAfterTool,
 		StopGuard:                e.stopGuard,
-		ModelExecutor:            agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{Middlewares: []agentgo.ModelMiddleware{timing.model, e.modelMiddleware(), e.recordModel(), llm.ModelRequestMiddleware}}),
+		ModelExecutor:            e.newModelExecutor(timing, e.observeModelRequest),
 		ToolMiddlewares:          []agentgo.ToolMiddleware{timing.tool, e.artifactMiddleware(), e.toolMiddleware()},
 	}
 
@@ -263,13 +265,9 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 	config.InitialState.Artifacts = mergeArtifacts(session.state.Artifacts, msg.Artifacts(initial))
 	e.replaceContext(agentgo.ContextCommitResult{Messages: history})
 	e.contextManager.Sync(history)
-	events := agentgo.AgentLoop(
-		ctx,
-		e.spec.Messages,
-		agentgo.AgentContext{Messages: history, Tools: e.tools},
-		config,
-	)
-	end := e.consumeLoop(events, timing, e.runID())
+	end := e.consumeRun(ctx, timing, e.runID(), config, func(config agentgo.LoopConfig) <-chan agentgo.Event {
+		return agentgo.AgentLoop(ctx, e.spec.Messages, agentgo.AgentContext{Messages: history, Tools: e.tools}, config)
+	})
 	if errors.Is(e.runErr, errExplorationExpired) && ctx.Err() == nil && end.State != nil {
 		e.closeRun()
 		e.turns.finishExploration(ctx)
@@ -292,8 +290,9 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 		if timing != nil {
 			timing.runID = runID
 		}
-		events = agentgo.AgentLoopContinue(ctx, agentgo.AgentContext{Messages: state.Messages, Tools: e.tools}, config)
-		end = e.consumeLoop(events, timing, runID)
+		end = e.consumeRun(ctx, timing, runID, config, func(config agentgo.LoopConfig) <-chan agentgo.Event {
+			return agentgo.AgentLoopContinue(ctx, agentgo.AgentContext{Messages: state.Messages, Tools: e.tools}, config)
+		})
 	}
 	if end.State != nil {
 		session.retain(*end.State)
@@ -650,7 +649,7 @@ func (e *Execution) finish(ctx context.Context) (ExecutionResult, error) {
 		result.Reason = llm.ErrTokenBudget.Error()
 		return result, nil
 	}
-	if errors.Is(e.runErr, compactor.ErrBudget) {
+	if errors.Is(e.runErr, compactor.ErrBudget) || errors.Is(e.runErr, agentgo.ErrContextBudgetExceeded) {
 		result.State = OutcomeTruncated
 		result.Reason = e.runErr.Error()
 		return result, nil

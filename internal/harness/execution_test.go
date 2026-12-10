@@ -1111,7 +1111,7 @@ func TestExecutionUsesSummaryAndRecordsItsUsage(t *testing.T) {
 		Scope:         recording.Scope{ID: "unit-1"},
 		MaxTurns:      1,
 		MaxTokens:     400,
-		ContextWindow: 400,
+		ContextWindow: 550, // The rewritten request must fit with tool definitions.
 	})
 	if err != nil {
 		t.Fatal(err)

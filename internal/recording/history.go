@@ -501,7 +501,8 @@ func (tr *TaskRecord) setResponse(resp *agentgo.LLMResponse, duration time.Durat
 	}
 }
 
-// SetError accounts for duration and failures, except local budget rejection.
+// SetError accounts for duration and failures. Local budget rejection and
+// canceled compression are expected control flow.
 func (tr *TaskRecord) SetError(err error, duration time.Duration) {
 	tr.Error = err.Error()
 	tr.Duration = duration
@@ -510,7 +511,8 @@ func (tr *TaskRecord) SetError(err error, duration time.Duration) {
 		ss.mu.Lock()
 		ss.duration += duration
 		ss.mu.Unlock()
-		if !errors.Is(err, llm.ErrTokenBudget) {
+		canceledCompression := tr.Type == MemoryCompressionTask && errors.Is(err, context.Canceled)
+		if !errors.Is(err, llm.ErrTokenBudget) && !canceledCompression {
 			atomic.AddInt64(&ss.session.llmFailures, 1)
 		}
 	}

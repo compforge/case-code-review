@@ -8,7 +8,7 @@ require (
 	charm.land/lipgloss/v2 v2.0.3
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/compforge/agent-ledger/go v0.0.0-20261026033357-2b1898bebf55
-	github.com/compforge/agentgo v0.1.1-0.20261210104547-cdf12060d305
+	github.com/compforge/agentgo v0.3.0
 	github.com/compforge/codegraph v0.17.12-0.20261210125931-e00ac6f324ce
 	github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3
 	github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8
