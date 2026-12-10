@@ -35,31 +35,36 @@ func TestTaggedMaterialExcludedBeforeUnitFormation(t *testing.T) {
 		"assets/app.min.js":      cg.MinifiedTag,
 		"UPPER.PB.GO":            cg.GeneratedTag,
 		"sub/.yarn/cache/lib.js": cg.DependencyTag,
-		"target/lib.go":          cg.BuildOutputTag,
 	}
 	for path := range paths {
 		writeSelectionContent(t, repo, path, "package app\nfunc Generated() {}\n")
 		runSelectionGit(t, repo, "add", "-f", "--", path)
 	}
 	writeSelectionContent(t, repo, "app.go", "package app\nfunc Work() {}\n")
+	writeSelectionContent(t, repo, "target/lib.go", "package target\nfunc Work() {}\n")
 	writeSelectionContent(t, repo, "go.mod", "module example.org/app\n\ngo 1.26\n// changed metadata\n")
 	a := New(Args{RepoDir: repo})
 	p, units, _, err := a.DryRun(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.ReviewableCount != 1 || p.ContextCount != 1 || p.ExcludedCount != len(paths) {
+	if p.ReviewableCount != 2 || p.ContextCount != 1 || p.ExcludedCount != len(paths) {
 		t.Fatalf("selection: %+v", p)
 	}
 	if len(units) == 0 {
 		t.Fatal("lost source Unit")
 	}
+	targetSelected := false
 	for _, u := range units {
 		for _, path := range u.Paths {
-			if path != "app.go" {
+			targetSelected = targetSelected || path == "target/lib.go"
+			if path != "app.go" && path != "target/lib.go" {
 				t.Fatalf("excluded path entered Unit: %s", path)
 			}
 		}
+	}
+	if !targetSelected {
+		t.Fatal("source under target without build evidence was excluded")
 	}
 	seen := 0
 	for _, ch := range a.repositoryDiff.Changes {
@@ -97,7 +102,7 @@ func TestTaggedMaterialExcludedBeforeUnitFormation(t *testing.T) {
 			found = found || slices.Contains(u.Paths, "api.pb.go")
 		}
 		if tt.want && (!targetFound || !mapFound) {
-			t.Fatal("capture dropped explicitly included build output")
+			t.Fatal("capture dropped explicitly included material")
 		}
 		if tt.want {
 			for _, ch := range b.repositoryDiff.Changes {
@@ -113,8 +118,10 @@ func TestTaggedMaterialExcludedBeforeUnitFormation(t *testing.T) {
 			t.Fatalf("include/exclude precedence: found=%v want=%v", found, tt.want)
 		}
 	}
-	if err := os.Remove(filepath.Join(repo, "app.go")); err != nil {
-		t.Fatal(err)
+	for _, file := range []string{"app.go", "target/lib.go"} {
+		if err := os.Remove(filepath.Join(repo, file)); err != nil {
+			t.Fatal(err)
+		}
 	}
 	onlyExcluded := New(Args{RepoDir: repo})
 	p, units, _, err = onlyExcluded.DryRun(context.Background())
