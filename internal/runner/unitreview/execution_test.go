@@ -3,6 +3,8 @@ package unitreview
 import (
 	"context"
 	"encoding/json"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -26,6 +28,89 @@ func TestAttachToolResultPreservesSuccessfulRepositorySnapshots(t *testing.T) {
 	snapshots := reviewUnit.Review().FileSnapshots
 	if len(snapshots) != 1 || snapshots[0].Path != "a.go" || snapshots[0].Kind != unit.CurrentSnapshot || snapshots[0].Content == "" {
 		t.Fatalf("snapshots = %+v", snapshots)
+	}
+}
+
+// +case:id=r1_script_evidence,desc=`a script reads preloaded and unseen source`,expect=`only its return enters the model context and a later direct read still receives unseen source`
+func TestUnitCodeModeReadsSourceAndReturnsSelectedEvidence(t *testing.T) {
+	read := func(path, body string) string {
+		return "File: " + path + " (Total lines: 1)\nIS_TRUNCATED: false\nLINE_RANGE: 1-1\n1|" + body
+	}
+	preloaded := read("a.go", "first")
+	hidden := read("b.go", "second")
+	registry := tool.NewRegistry()
+	registry.Register(tool.NewBuiltin(tool.FileRead, func(_ context.Context, args map[string]any) (string, error) {
+		requests, err := tool.ParseFileReadRequests(args)
+		if err != nil {
+			return "", err
+		}
+		results := make([]string, len(requests))
+		for i, request := range requests {
+			if request.FilePath == "a.go" {
+				results[i] = preloaded
+			} else {
+				results[i] = hidden
+			}
+		}
+		return tool.EncodeFileReadResults(results), nil
+	}))
+	registry.Freeze()
+	script := `const text = await tools.read_files({reads:[{file_path:"a.go"}, {file_path:"b.go"}]});
+return {verified: text.includes("1|first") && text.includes("1|second"), grants: Object.keys(tools)};`
+	args, err := json.Marshal(map[string]string{"script": script})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+		unitToolResponse("script", "codemode", string(args), "", 0),
+		unitToolResponse("direct", "read_files", `{"reads":[{"file_path":"b.go"}]}`, "", 0),
+		unitTextResponse("Finished"),
+	}}
+	executor := NewExecutor(ExecutorConfig{
+		ChatModel: client, Tools: registry, ToolDefs: []llm.ToolDef{unitToolDef("read_files"), unitToolDef("read_diffs")},
+		FileDedup: true, MaxTurns: 8, MaxTokens: 10000,
+	}, nil, nil)
+	if err := executor.OpenCodeMode(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	defer executor.CloseCodeMode(context.Background())
+	outcome, err := executor.Run(t.Context(), []agentgo.AgentMessage{
+		msg.Text("user", "review"), msg.NewFile("a.go", 1, 1, 1, preloaded),
+	}, recording.Scope{ID: "unit-1", Paths: []string{"a.go"}}, nil, time.Time{})
+	if err != nil || outcome.State != "completed" {
+		t.Fatalf("outcome=%+v err=%v", outcome, err)
+	}
+	if len(client.requests) != 3 {
+		t.Fatalf("model requests=%d", len(client.requests))
+	}
+	var toolResults []string
+	for _, message := range client.requests[1] {
+		if message.Role == agentgo.RoleUser && strings.Contains(message.TextContent(), "b.go lines") {
+			t.Fatalf("nested read marked visible: %s", message.TextContent())
+		}
+		if message.Role == agentgo.RoleTool {
+			toolResults = append(toolResults, message.TextContent())
+		}
+	}
+	if len(toolResults) != 1 {
+		t.Fatalf("script tool results=%v", toolResults)
+	}
+	var evidence struct {
+		Verified bool
+		Grants   []string
+	}
+	if err := json.Unmarshal([]byte(toolResults[0]), &evidence); err != nil || !evidence.Verified ||
+		len(evidence.Grants) != 1 || evidence.Grants[0] != "read_files" {
+		t.Fatalf("script evidence=%s err=%v", toolResults[0], err)
+	}
+	last := client.requests[2]
+	if !slices.ContainsFunc(last, func(m agentgo.Message) bool {
+		return m.Role == agentgo.RoleTool && m.Metadata["tool_call_id"] == "direct" && strings.Contains(m.TextContent(), "1|second")
+	}) {
+		t.Fatalf("direct read after hidden script read: %v", last)
+	}
+	if counts := executor.ToolCalls(); counts["codemode"] != 1 || counts["read_files"] != 2 {
+		t.Fatalf("tool counts=%v", counts)
 	}
 }
 
@@ -234,11 +319,13 @@ func TestUnitExecutionDoesNotPublishHypothesisAsConfirmedFact(t *testing.T) {
 type unitScriptedClient struct {
 	mu        sync.Mutex
 	responses []*agentgo.LLMResponse
+	requests  [][]agentgo.Message
 }
 
 func (c *unitScriptedClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.requests = append(c.requests, messages)
 	response := c.responses[0]
 	c.responses = c.responses[1:]
 	return response, nil

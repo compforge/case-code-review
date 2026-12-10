@@ -58,6 +58,8 @@ github.com/compforge/agent-ledger/go v0.0.0-20261026033357-2b1898bebf55 h1:sETdy
 github.com/compforge/agent-ledger/go v0.0.0-20261026033357-2b1898bebf55/go.mod h1:ODgDYmIUG8v1UVOUL05VHtKM/L95UXFx3rVEwwnhYFQ=
 github.com/compforge/agentgo v0.0.2-0.20261020095607-237e77c2a372 h1:7ZinV/Z6fUGbcwuIeqsyyZ6M8EECqbhefdcLYHiFVBk=
 github.com/compforge/agentgo v0.0.2-0.20261020095607-237e77c2a372/go.mod h1:ndD12lEg2BJSizJNmhZYtPqBQxbg37VR/p7vwjsl7y0=
+github.com/compforge/agentgo v0.1.0 h1:NUGz8i+vByq4C0QNCNc2KMKX/OJVHldTgUGC5kU2y3Y=
+github.com/compforge/agentgo v0.1.0/go.mod h1:okVqN9sEm4YJtXHuZseXLDruoqa87YxixucYuQbzDl0=
 github.com/compforge/codegraph v0.17.12-0.20261202030447-26a244049796 h1:OEtZ5tPNySK+YIjb2/n+bj2y3rJJjTVxD6LVNPPNAkI=
 github.com/compforge/codegraph v0.17.12-0.20261202030447-26a244049796/go.mod h1:9vMKW3tZMKjl1+eiwbgnZshH32HQhXYlQ0b2402Pfz8=
 github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3 h1:lgmN+jDedy8H0jfAwOyiqN5x7K/TxInKcJLEOhtd8cg=
@@ -102,6 +104,8 @@ github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.28.0 h1:HWRh5R2+9EifMyIHV7ZV+MIZqgz+PMpZ14Jynv3O2Zs=
 github.com/grpc-ecosystem/grpc-gateway/v2 v2.28.0/go.mod h1:JfhWUomR1baixubs02l85lZYYOm7LV6om4ceouMv45c=
+github.com/iota-uz/kafig/kafig-go v0.3.1 h1:O93DdDeNWI+Ah7gLP9x2V5SHy4JyJNZLJv6UgG6cQgk=
+github.com/iota-uz/kafig/kafig-go v0.3.1/go.mod h1:bAC+vqv8hhJNYtrf+VhFxHHCOUikCzcOkBClpqeC8tI=
 github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99 h1:BQSFePA1RWJOlocH6Fxy8MmwDt+yVQYULKfN0RoTN8A=
 github.com/jbenet/go-context v0.0.0-20150711004518-d14ea06fba99/go.mod h1:1lJo3i6rXxKeerYnT8Nvf0QmHCRC1n8sfWVwXF2Frvo=
 github.com/jellydator/ttlcache/v3 v3.4.1 h1:bOdXmXiycyK6E6Qjyuj5vl+/vU3SCOoDs8a86NbHjAQ=
@@ -151,6 +155,8 @@ github.com/stretchr/objx v0.1.0/go.mod h1:HFkY916IF+rwdDfMAkV7OtwuqBVzrE8GR6GFx+
 github.com/stretchr/testify v1.4.0/go.mod h1:j7eGeouHqKxXV5pUuKE4zz7dFj8WfuZ+81PSLYec5m4=
 github.com/stretchr/testify v1.11.1 h1:7s2iGBzp5EwR7/aIZr8ao5+dra3wiQyKjjFuvgVKu7U=
 github.com/stretchr/testify v1.11.1/go.mod h1:wZwfW3scLgRK+23gO65QZefKpKQRnfz6sD981Nm4B6U=
+github.com/tetratelabs/wazero v1.11.0 h1:+gKemEuKCTevU4d7ZTzlsvgd1uaToIDtlQlmNbwqYhA=
+github.com/tetratelabs/wazero v1.11.0/go.mod h1:eV28rsN8Q+xwjogd7f4/Pp4xFxO7uOGbLcD/LzB1wiU=
 github.com/tidwall/gjson v1.10.2 h1:APbLGOM0rrEkd8WBw9C24nllro4ajFuJu0Sc9hRz8Bo=
 github.com/tidwall/gjson v1.10.2/go.mod h1:/wbyibRr2FHMks5tjHJ5F8dMZh3AcwJEMf5vlfC0lxk=
 github.com/tidwall/match v1.1.1 h1:+Ho715JplO36QYgwN9PGYNhgZvoUSc9X2c80KVTi+GA=

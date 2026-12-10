@@ -35,7 +35,8 @@ func mergeArtifacts(groups ...[]agentgo.Artifact) []agentgo.Artifact {
 func (e *Execution) artifactMiddleware() agentgo.ToolMiddleware {
 	return func(ctx context.Context, execution agentgo.ToolExecution, next agentgo.ToolExecuteFunc) (agentgo.ToolResult, error) {
 		result, err := next(ctx, execution)
-		if err != nil {
+		// Only the outer result enters the transcript. Child source stays in tool events.
+		if err != nil || execution.ParentID != "" {
 			return result, err
 		}
 		message := decodeToolMessage(execution.Call, result)
