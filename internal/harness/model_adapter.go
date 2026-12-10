@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -11,8 +12,22 @@ import (
 	"github.com/compforge/agentgo"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
+	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
 )
+
+func (e *Execution) newModelExecutor(timing *executionOperations, observe func(agentgo.Event)) *agentgo.ModelExecutor {
+	return agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{
+		Middlewares: []agentgo.ModelMiddleware{timing.model, e.modelMiddleware(), e.recordModel(), llm.ModelRequestMiddleware},
+		OnEvent:     observe,
+	})
+}
+
+func (e *Execution) observeModelRequest(event agentgo.Event) {
+	if event.Type == agentgo.EventModelRequest && event.Execution.ParentID == "" {
+		e.contextManager.observeRequest(*event.Execution)
+	}
+}
 
 // recordModel applies CCR call policy inside the shared AgentGo executor.
 // Provider streaming, request snapshots and execution lifecycle belong to AgentGo.
@@ -26,15 +41,14 @@ func (e *Execution) recordModel() agentgo.ModelMiddleware {
 		if call.Request.Config.MaxTokens == 0 {
 			call.Request.Config.MaxTokens = e.spec.MaxTokens
 		}
-		if conversation && e.contextManager != nil {
-			e.contextManager.observeRequest(call.Execution)
-		}
-		record := e.recorder.beginModel(taskType, call.Request.Messages)
 		started := time.Now()
 		result, err := next(ctx, call)
+		if errors.Is(err, agentgo.ErrContextBudgetExceeded) {
+			return result, err
+		}
 		response := &agentgo.LLMResponse{Message: result.Message}
 		duration := time.Since(started)
-		if record != nil {
+		if record := e.recorder.beginModel(taskType, call.Request.Messages); record != nil {
 			record.SetResult(response, err, duration)
 		}
 		e.recorder.finishModel(response, duration, conversation, err == nil)

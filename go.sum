@@ -56,8 +56,8 @@ github.com/cloudflare/circl v1.6.3 h1:9GPOhQGF9MCYUeXyMYlqTR6a5gTrgR/fBLXvUgtVcg
 github.com/cloudflare/circl v1.6.3/go.mod h1:2eXP6Qfat4O/Yhh8BznvKnJ+uzEoTQ6jVKJRn81BiS4=
 github.com/compforge/agent-ledger/go v0.0.0-20261026033357-2b1898bebf55 h1:sETdyk45dMRUvtA8jJBMVC3xDXyn7FLRBPrNetaeD30=
 github.com/compforge/agent-ledger/go v0.0.0-20261026033357-2b1898bebf55/go.mod h1:ODgDYmIUG8v1UVOUL05VHtKM/L95UXFx3rVEwwnhYFQ=
-github.com/compforge/agentgo v0.1.1-0.20261210104547-cdf12060d305 h1:8da3zkZHAqm30CvI7KgqAVagtgbUWPveizXmG9nezxE=
-github.com/compforge/agentgo v0.1.1-0.20261210104547-cdf12060d305/go.mod h1:okVqN9sEm4YJtXHuZseXLDruoqa87YxixucYuQbzDl0=
+github.com/compforge/agentgo v0.3.0 h1:EdByiZJoSyv8jPCMYMKcsXC/ORr6bp75QurB98GvUL8=
+github.com/compforge/agentgo v0.3.0/go.mod h1:okVqN9sEm4YJtXHuZseXLDruoqa87YxixucYuQbzDl0=
 github.com/compforge/codegraph v0.17.12-0.20261210125931-e00ac6f324ce h1:pdSVyONjpaUi52t9BdNq5FmEdkwgCj4qOjrI03K8DMU=
 github.com/compforge/codegraph v0.17.12-0.20261210125931-e00ac6f324ce/go.mod h1:ObwKtOj+7FN5Fatl9v56X717jhQRcW6GNqKyeFl5QeU=
 github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3 h1:lgmN+jDedy8H0jfAwOyiqN5x7K/TxInKcJLEOhtd8cg=

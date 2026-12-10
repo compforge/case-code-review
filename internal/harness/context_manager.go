@@ -17,12 +17,14 @@ import (
 )
 
 // contextManager keeps CCR's typed messages alive until the provider boundary.
-// Transform deduplicates request evidence independently of budget; Compact
-// reduces the baseline under pressure and leaves acceptance to AgentGo.
+// Projection deduplicates request evidence. AgentGo uses the same retention
+// policy for speculative summaries and synchronous recovery.
 type contextManager struct {
 	window       int
+	compactAt    int
 	dedupEnabled bool
 	engine       *agentcontext.ContextEngine
+	compactor    agentgo.Compactor
 
 	mu             sync.Mutex
 	usage          *agentgo.ContextUsage
@@ -50,21 +52,18 @@ type visibleFile struct {
 
 func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextManager {
 	window := spec.ContextWindow
-	if window == 0 {
-		window = spec.MaxTokens
-	}
 	manager := &contextManager{
 		window:       window,
 		dedupEnabled: spec.FileDedupEnabled,
 	}
 	if window > 0 && model != nil {
-		// Match CCR's existing 80% warning threshold while delegating the
-		// actual trim/summary mechanics to agentgo.
 		reserve := max(window/5, 1)
+		manager.compactAt = max(1, window-reserve)
+		manager.compactor = newContextCompactor(spec, model, window, reserve)
 		manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{
 			ContextWindow: window,
 			ReserveTokens: reserve,
-			Compactor:     newContextCompactor(spec, model, window, reserve),
+			Compactor:     manager.compactor,
 		})
 	}
 	return manager

@@ -1,11 +1,13 @@
 package harness
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/compforge/agentgo"
 	agentcontext "github.com/compforge/agentgo/context"
@@ -14,6 +16,7 @@ import (
 	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	"github.com/qiankunli/case-code-review/internal/recording"
 )
 
 func TestContextBudgetFailureStopsBeforeModel(t *testing.T) {
@@ -22,6 +25,92 @@ func TestContextBudgetFailureStopsBeforeModel(t *testing.T) {
 	projection, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
 	if !errors.Is(err, compactor.ErrBudget) || projection.Changed {
 		t.Fatalf("budget failure = %v, committed=%v", err, projection.Changed)
+	}
+}
+
+func TestExecutionRejectsOversizedProtectedContext(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
+	defer history.Finalize()
+	model := &scriptedClient{}
+	result, err := runExecution(t.Context(), ExecutionSpec{
+		ChatModel: model, ContextWindow: 100, MaxTokens: 1000, MaxTurns: 1,
+		Messages: []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))},
+		Session:  history, Scope: recording.Scope{ID: "unit-1"},
+	})
+	if err != nil || result.State != OutcomeTruncated || !strings.Contains(result.Reason, agentgo.ErrContextBudgetExceeded.Error()) {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	if len(model.Requests()) != 0 || history.LLMFailures() != 0 {
+		t.Fatalf("oversized request counted as dispatched: %d requests, %d failures", len(model.Requests()), history.LLMFailures())
+	}
+}
+
+type overlappingSummaryModel struct {
+	scriptedClient
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (m *overlappingSummaryModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, options ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
+	execution, _ := agentgo.ExecutionFromContext(ctx)
+	if execution.ParentID != "" {
+		close(m.started)
+		<-ctx.Done()
+		close(m.canceled)
+		return nil, ctx.Err()
+	}
+	select {
+	case <-m.started:
+		return m.scriptedClient.GenerateStream(ctx, messages, tools, options...)
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// +case:id=background_summary_overlaps_review,desc=`a request crosses the soft threshold while the summary provider is blocked`,expect=`the conversation completes and the run cancels the summary before closing its records`
+func TestExecutionOverlapsBackgroundSummaryWithConversation(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
+	defer history.Finalize()
+	messages := []agentgo.AgentMessage{msg.FixedText("user", "review")}
+	for range 7 {
+		messages = append(messages, msg.Text("user", strings.Repeat("review evidence and reasoning ", 30)))
+	}
+	input, err := agentgo.EstimateRequestTokens(agentgo.LLMRequest{Messages: agentgo.ToMessages(ProjectContext(messages, nil, false))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &overlappingSummaryModel{started: make(chan struct{}), canceled: make(chan struct{})}
+	model.responses = []*agentgo.LLMResponse{textResponse("review complete")}
+	result, err := runExecution(ctx, ExecutionSpec{
+		ChatModel: model, ContextWindow: input + input/10, MaxTurns: 1, NaturalCompletion: true,
+		Messages: messages, Session: history, Scope: recording.Scope{ID: "unit-1"},
+	})
+	if err != nil || result.State != OutcomeCompleted {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	select {
+	case <-model.canceled:
+	default:
+		t.Fatal("background model call still active after the execution returned")
+	}
+	if requests := model.Requests(); len(requests) != 1 || !strings.Contains(requestText(requests[0]), "review evidence and reasoning") {
+		t.Fatalf("conversation did not use its existing context while summary ran: %d requests", len(requests))
+	}
+	if history.LLMFailures() != 0 {
+		t.Fatalf("canceled background call counted as a failure: %d", history.LLMFailures())
+	}
+	history.Finalize()
+	counts := map[string]int{}
+	for _, record := range readExecutionRecords(t, history, "llm_request") {
+		key, _ := record["taskType"].(string)
+		counts[key]++
+	}
+	if counts[string(recording.MemoryCompressionTask)] != 1 || counts[string(recording.MainTask)] != 1 {
+		t.Fatalf("recorded requests by task type: %v", counts)
 	}
 }
 
