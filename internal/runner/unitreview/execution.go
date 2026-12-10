@@ -12,6 +12,7 @@ import (
 
 	"github.com/compforge/agentgo"
 	"github.com/compforge/agentgo/codec"
+	"github.com/compforge/agentgo/tools/codemode"
 
 	"github.com/qiankunli/case-code-review/internal/harness"
 	"github.com/qiankunli/case-code-review/internal/harness/board"
@@ -48,6 +49,7 @@ type Executor struct {
 	model                   string
 	reasoningEffort         string
 	tools                   *tool.Registry
+	codeMode                *codemode.Tool
 	toolDefs                []llm.ToolDef
 	session                 *recording.Review
 	handler                 harness.ToolHandler
@@ -127,6 +129,40 @@ func NewExecutor(
 	}
 }
 
+// OpenCodeMode binds the review snapshot after registry setup and before Unit fan-out.
+func (e *Executor) OpenCodeMode(ctx context.Context) error {
+	if e.tools == nil {
+		return nil
+	}
+	var children []agentgo.Tool
+	for _, def := range e.toolDefs {
+		switch tool.OfName(def.Function.Name) {
+		case tool.CodeSearch, tool.FileRead, tool.FileReadDiff:
+			if provider, ok := e.tools.Get(def.Function.Name); ok {
+				children = append(children, harness.ProviderTool(def.Function, provider))
+			}
+		}
+	}
+	if len(children) == 0 {
+		return nil
+	}
+	group, err := codemode.New(ctx, codemode.Limits{}, children...)
+	if err != nil {
+		return fmt.Errorf("initialize R1 code mode: %w", err)
+	}
+	e.codeMode = group
+	return nil
+}
+
+func (e *Executor) CloseCodeMode(ctx context.Context) error {
+	if e.codeMode == nil {
+		return nil
+	}
+	err := e.codeMode.Close(ctx)
+	e.codeMode = nil
+	return err
+}
+
 func (e *Executor) Run(
 	ctx context.Context,
 	messages []agentgo.AgentMessage,
@@ -145,7 +181,7 @@ func (e *Executor) Run(
 	if e.board != nil {
 		turnContext = run
 	}
-	execution, err := harness.NewExecution(harness.ExecutionSpec{
+	spec := harness.ExecutionSpec{
 		SessionCodecOptions:     e.sessionCodecOptions,
 		ChatModel:               e.chatModel,
 		Model:                   e.model,
@@ -173,7 +209,11 @@ func (e *Executor) Run(
 		CompressionPrompt:       e.compressionPrompt,
 		CompressionUpdatePrompt: e.compressionPrompt,
 		CompressionPrefixPrompt: e.compressionPrompt,
-	})
+	}
+	if e.codeMode != nil {
+		spec.ToolGroup = e.codeMode
+	}
+	execution, err := harness.NewExecution(spec)
 	if err != nil {
 		return Outcome{}, err
 	}
@@ -290,7 +330,7 @@ func (e *Executor) countableTool(name string) bool {
 	if name == tool.TaskDone.Name() {
 		return false
 	}
-	if name == SubmitHypothesis.Name() {
+	if name == SubmitHypothesis.Name() || (e.codeMode != nil && name == e.codeMode.Name()) {
 		return true
 	}
 	if name == tool.PostBulletin.Name() {

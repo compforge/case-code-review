@@ -45,6 +45,8 @@ type ExecutionSpec struct {
 	Model               string
 	Messages            []agentgo.AgentMessage
 	ToolDefs            []llm.ToolDef
+	// ToolGroup binds a caller-owned group to this execution and its middleware.
+	ToolGroup           agentgo.ToolGroup
 	Tools               *tool.Registry
 	ToolHandler         ToolHandler
 	Session             *recording.Review
@@ -191,6 +193,9 @@ func NewExecution(spec ExecutionSpec) (*Execution, error) {
 	e.contextManager = newContextManager(spec, spec.ChatModel)
 	e.turns = newTurnController(spec)
 	e.tools = adaptTools(spec.ToolDefs, spec.Tools, &e.completed, e.completionTool)
+	if spec.ToolGroup != nil {
+		e.tools = append(e.tools, spec.ToolGroup)
+	}
 	if len(spec.WrapUpAllowedTools) > 0 {
 		e.wrapUpAllowed = make(map[string]bool, len(spec.WrapUpAllowedTools))
 		for _, name := range spec.WrapUpAllowedTools {
@@ -551,7 +556,8 @@ func (e *Execution) toolMiddleware() agentgo.ToolMiddleware {
 			return handledToolResult(call, json.RawMessage(checkpoint.Data)), nil
 		}
 
-		if call.Name != tool.FileRead.Name() {
+		// +why=`A child tool returns data to its script, which cannot read source from the model transcript`
+		if call.Name != tool.FileRead.Name() || execution.ParentID != "" {
 			return execute(call.Args, args)
 		}
 		requests, err := tool.ParseFileReadRequests(args)
@@ -670,6 +676,11 @@ type adaptedTool struct {
 	provider tool.Provider
 }
 
+// ProviderTool binds a configured schema to the same provider for direct and grouped calls.
+func ProviderTool(def llm.FunctionDef, provider tool.Provider) agentgo.Tool {
+	return adaptedTool{def: normalizedToolDef(def), provider: provider}
+}
+
 func (t adaptedTool) Name() string           { return t.def.Name }
 func (t adaptedTool) Description() string    { return t.def.Description }
 func (t adaptedTool) Schema() map[string]any { return t.def.Parameters }
@@ -716,7 +727,7 @@ func adaptTools(
 		if registry != nil {
 			provider, _ = registry.Get(def.Function.Name)
 		}
-		out = append(out, adaptedTool{def: normalizedToolDef(def.Function), provider: provider})
+		out = append(out, ProviderTool(def.Function, provider))
 	}
 	if completionTool == tool.TaskDone.Name() && !hasTaskDone {
 		out = append(out, taskDoneTool{

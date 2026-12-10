@@ -372,6 +372,13 @@ func (a *Runner) Run(ctx context.Context) (findings []finding.Finding, runErr er
 	a.injectDiffMap()
 	a.args.Tools.Freeze()
 
+	if err := a.executor.OpenCodeMode(ctx); err != nil {
+		return nil, err
+	}
+	defer func() {
+		runErr = errors.Join(runErr, a.executor.CloseCodeMode(context.WithoutCancel(ctx)))
+	}()
+
 	// Step 2: Dispatch per-unit reviews concurrently
 	comments, err := a.dispatchUnits(ctx)
 	if len(comments) > 0 {
