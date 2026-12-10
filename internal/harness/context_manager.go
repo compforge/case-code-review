@@ -24,10 +24,12 @@ type contextManager struct {
 	dedupEnabled bool
 	engine       *agentcontext.ContextEngine
 
-	mu           sync.Mutex
-	usage        *agentgo.ContextUsage
-	snapshot     *agentgo.ContextSnapshot
-	visibleFiles []visibleFile
+	mu             sync.Mutex
+	usage          *agentgo.ContextUsage
+	snapshot       *agentgo.ContextSnapshot
+	visibleFiles   []visibleFile
+	pendingFiles   []visibleFile
+	pendingRequest agentgo.Execution
 }
 
 type fileSource string
@@ -68,82 +70,51 @@ func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextMana
 	return manager
 }
 
-// Transform prepares only a request view. Raw evidence and the runtime baseline
-// are unchanged; the loop owns explicit compaction commits.
-func (m *contextManager) Transform(ctx context.Context, input agentgo.TransformContext) ([]agentgo.AgentMessage, error) {
-	messages := input.Messages
-	view, _, changed := m.rewrite(input)
-	m.remember(messages, view, m.estimateUsage(view), "transform", changed)
+// Project derives a read-only request view. Coverage is recorded only by the conversation model call.
+func (m *contextManager) Project(ctx context.Context, input agentgo.ProjectInput) ([]agentgo.AgentMessage, error) {
+	artifacts := msg.Artifacts(input.Messages)
+	if input.Artifacts != nil {
+		artifacts = input.Artifacts.ListArtifacts()
+	}
+	view := ProjectContext(input.Messages, artifacts, m.dedupEnabled)
+	var files []visibleFile
+	execution, _ := agentgo.ExecutionFromContext(ctx)
+	if n := len(view); n > 0 {
+		if inventory, ok := view[n-1].(visibleFileInventory); ok {
+			files = inventory.files
+			if execution.Kind == agentgo.ExecutionKindCompact {
+				return view[:n-1], nil
+			}
+		}
+	}
+	if execution.Kind == agentgo.ExecutionKindModel && execution.ParentID == "" {
+		m.mu.Lock()
+		m.pendingFiles, m.pendingRequest = files, execution
+		m.mu.Unlock()
+	}
 	return view, nil
 }
 
-func (m *contextManager) Compact(
-	ctx context.Context,
-	input agentgo.TransformContext,
-	reason agentgo.CompactReason,
-) (agentgo.ContextCommitResult, error) {
-	messages := input.Messages
-	usage := m.estimateUsage(messages)
-	if reason == agentgo.CompactReasonThreshold && (m.window <= 0 || usage.Tokens <= m.window-max(m.window/5, 1)) {
-		return agentgo.ContextCommitResult{Messages: messages, Usage: usage}, nil
-	}
-	// Only independent per-message limits enter compaction. Cross-message
-	// references are request-local and must be rebuilt after compaction.
-	view, _ := normalizeContextMessages(messages)
-	view = msg.LimitToolMessages(view)
-	changed := false
+func (m *contextManager) Compact(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason) (agentgo.ContextCommitResult, error) {
 	if m.engine != nil {
-		result, err := m.engine.Compact(ctx, agentgo.TransformContext{Messages: view, Artifacts: input.Artifacts, ModelExecutor: input.ModelExecutor}, reason)
-		if err != nil {
-			// Failure must reach the Loop so it discards staged artifact CRUD.
-			// Returning a no-op here would accept a partially prepared collection.
-			return agentgo.ContextCommitResult{}, err
-		}
-		if result.Changed {
-			m.remember(messages, result.Messages, result.Usage, "compact", true)
-			return result, nil
-		}
+		return m.engine.Compact(ctx, input, reason)
 	}
-	m.remember(messages, view, usage, "compact", changed)
-	return agentgo.ContextCommitResult{
-		Messages: view,
-		Usage:    usage,
-		Changed:  changed,
-	}, nil
+	return agentgo.ContextCommitResult{Messages: input.Messages, Usage: m.estimateUsage(input.Messages)}, nil
 }
 
-func (m *contextManager) RecoverOverflow(
-	ctx context.Context,
-	input agentgo.TransformContext,
-	cause error,
-) (agentgo.ContextRecoveryResult, error) {
-	messages := input.Messages
-	view, _ := normalizeContextMessages(messages)
-	view = msg.LimitToolMessages(view)
-	usage, changed := m.estimateUsage(view), false
+func (m *contextManager) RecoverOverflow(ctx context.Context, input agentgo.CompactInput, cause error) (agentgo.ContextRecoveryResult, error) {
 	if m.engine != nil {
-		result, err := m.engine.RecoverOverflow(ctx, agentgo.TransformContext{Messages: view, Artifacts: input.Artifacts, ModelExecutor: input.ModelExecutor}, cause)
-		if err != nil {
-			return agentgo.ContextRecoveryResult{}, err
-		}
-		if result.Changed {
-			m.remember(messages, result.View, result.Usage, "overflow", true)
-			return result, nil
-		}
+		return m.engine.RecoverOverflow(ctx, input, cause)
 	}
-	m.remember(messages, view, usage, "overflow", changed)
-	return agentgo.ContextRecoveryResult{
-		View:           view,
-		CommitMessages: view,
-		Usage:          usage,
-		Changed:        changed,
-		ShouldCommit:   changed,
-	}, nil
+	return agentgo.ContextRecoveryResult{}, cause
 }
 
 func (m *contextManager) Sync(messages []agentgo.AgentMessage) {
 	usage := m.estimateUsage(messages)
-	m.remember(messages, messages, usage, "baseline", false)
+	m.mu.Lock()
+	m.usage = usage
+	m.snapshot = &agentgo.ContextSnapshot{Scope: "baseline", Usage: usage, BaselineUsage: usage, TranscriptMessages: len(messages), ActiveMessages: len(messages)}
+	m.mu.Unlock()
 	if m.engine != nil {
 		m.engine.Sync(messages)
 	}
@@ -184,17 +155,6 @@ func (m *contextManager) EstimateContext(messages []agentgo.AgentMessage) (int, 
 
 func (m *contextManager) ContextWindow() int { return m.window }
 
-func (m *contextManager) rewrite(
-	input agentgo.TransformContext,
-) ([]agentgo.AgentMessage, *agentgo.ContextUsage, bool) {
-	artifacts := msg.Artifacts(input.Messages)
-	if input.Artifacts != nil {
-		artifacts = input.Artifacts.ListArtifacts()
-	}
-	view := ProjectContext(input.Messages, artifacts, m.dedupEnabled)
-	return view, m.estimateUsage(view), !reflect.DeepEqual(input.Messages, view)
-}
-
 // ProjectContext is the request projection shared by execution and no-model preview.
 // Artifact values are inputs, not a second manager. Visibility is rebuilt on every call.
 func ProjectContext(messages []agentgo.AgentMessage, artifacts []agentgo.Artifact, dedup bool) []agentgo.AgentMessage {
@@ -225,38 +185,16 @@ func (m *contextManager) estimateUsage(messages []agentgo.AgentMessage) *agentgo
 	return usage
 }
 
-func (m *contextManager) remember(
-	baseline []agentgo.AgentMessage,
-	view []agentgo.AgentMessage,
-	usage *agentgo.ContextUsage,
-	scope string,
-	changed bool,
-) {
+// observeRequest records only evidence in a conversation model call. Budget
+// projections and checkpoint requests may be computed without reaching that model.
+func (m *contextManager) observeRequest(request agentgo.Execution) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var baselineUsage *agentgo.ContextUsage
-	transcriptMessages := 0
-	if scope == "baseline" {
-		baselineUsage = m.estimateUsage(baseline)
-		transcriptMessages = len(baseline)
-	} else if m.snapshot != nil {
-		baselineUsage = m.snapshot.BaselineUsage
-		transcriptMessages = m.snapshot.TranscriptMessages
+	m.visibleFiles = nil
+	if m.pendingRequest.ID == request.ID && m.pendingRequest.Attempt == request.Attempt {
+		m.visibleFiles = m.pendingFiles
 	}
-	m.usage = usage
-	m.snapshot = &agentgo.ContextSnapshot{
-		BaselineUsage:      baselineUsage,
-		Usage:              usage,
-		Scope:              scope,
-		TranscriptMessages: transcriptMessages,
-		ActiveMessages:     len(view),
-		LastChanged:        changed,
-	}
-	// Sync runs after an assistant response, before its tools. Keep the last
-	// actual request's coverage so raw baseline files cannot suppress rereads.
-	if scope == "transform" {
-		m.visibleFiles = visibleFilesIn(view)
-	}
+	m.pendingFiles = nil
 }
 
 // coveredFileRead returns a lightweight result when the exact range requested
@@ -428,7 +366,10 @@ func normalizeContextMessages(messages []agentgo.AgentMessage) ([]agentgo.AgentM
 	return out, changed
 }
 
-type visibleFileInventory struct{ agentgo.Message }
+type visibleFileInventory struct {
+	agentgo.Message
+	files []visibleFile
+}
 
 func appendVisibleFileInventory(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
 	clean := make([]agentgo.AgentMessage, 0, len(messages))
@@ -453,7 +394,7 @@ func appendVisibleFileInventory(messages []agentgo.AgentMessage) []agentgo.Agent
 		}
 		b.WriteByte('\n')
 	}
-	return append(messages, visibleFileInventory{Message: agentgo.UserMsg(strings.TrimRight(b.String(), "\n"))})
+	return append(messages, visibleFileInventory{files: files, Message: agentgo.UserMsg(strings.TrimRight(b.String(), "\n"))})
 }
 
 type toolInvocation struct {

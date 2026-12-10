@@ -38,7 +38,7 @@ func TestClueDocumentsLeaveFixedInstructionsAndShareBody(t *testing.T) {
 		if err := msg.RegisterArtifacts(run.Artifacts, documents); err != nil {
 			return err
 		}
-		projected := msg.TransformMaterials(agentgo.TransformContext{Messages: documents, Artifacts: run.Artifacts})
+		projected := msg.TransformMaterials(agentgo.ProjectInput{Messages: documents, Artifacts: run.Artifacts})
 		var content strings.Builder
 		for _, message := range projected {
 			content.WriteString(message.TextContent())

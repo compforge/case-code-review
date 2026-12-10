@@ -1,6 +1,7 @@
 package hypothesisreview
 
 import (
+	"github.com/compforge/agentgo"
 	"strings"
 	"testing"
 
@@ -75,7 +76,14 @@ func TestReviewContextMessagesCompactIndependentlyWithoutChangingUnitSnapshots(t
 		t.Fatalf("context messages = %d, want target diff + file + related diff + search", len(messages))
 	}
 	wantPriorities := []int{priorityTargetDiff, priorityFile, priorityRelatedDiff, prioritySearch}
-	for i, message := range messages {
+	for i, source := range messages {
+		message, ok := source.(interface {
+			Priority() int
+			Compact(float64) (agentgo.AgentMessage, float64)
+		})
+		if !ok {
+			t.Fatalf("missing review material representation on %T", source)
+		}
 		if message.Priority() != wantPriorities[i] {
 			t.Fatalf("message %d priority = %d, want %d", i, message.Priority(), wantPriorities[i])
 		}

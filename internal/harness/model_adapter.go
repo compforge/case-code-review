@@ -26,6 +26,9 @@ func (e *Execution) recordModel() agentgo.ModelMiddleware {
 		if call.Request.Config.MaxTokens == 0 {
 			call.Request.Config.MaxTokens = e.spec.MaxTokens
 		}
+		if conversation && e.contextManager != nil {
+			e.contextManager.observeRequest(call.Execution)
+		}
 		record := e.recorder.beginModel(taskType, call.Request.Messages)
 		started := time.Now()
 		result, err := next(ctx, call)

@@ -207,7 +207,7 @@ func (e *Executor) Run(
 		NaturalCompletion:       true,
 		CompressionSystemPrompt: e.compressionSystemPrompt,
 		CompressionPrompt:       e.compressionPrompt,
-		CompressionUpdatePrompt: e.compressionPrompt,
+
 		CompressionPrefixPrompt: e.compressionPrompt,
 	}
 	if e.codeMode != nil {

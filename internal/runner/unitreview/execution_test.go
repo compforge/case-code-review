@@ -3,6 +3,7 @@ package unitreview
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -241,9 +242,11 @@ func TestUnitExecutorReturnsIncompleteOutcome(t *testing.T) {
 		ToolDefs: []llm.ToolDef{
 			unitToolDef("echo"),
 		},
-		MaxTurns:  1,
-		MaxTokens: 1_000,
-		Session:   &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
+		MaxTurns: 1,
+		// Isolate the tool-round limit from context pressure, including the tool schemas.
+		MaxTokens:           16_000,
+		MaxCompletionTokens: 1_000,
+		Session:             &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
 	}, nil, nil)
 
 	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
@@ -276,10 +279,11 @@ func TestUnitExecutorAdaptsBoardWithoutExposingItToHarness(t *testing.T) {
 		ToolDefs: []llm.ToolDef{
 			unitToolDef("post_bulletin"),
 		},
-		PostBulletin: true,
-		MaxTurns:     3,
-		MaxTokens:    1_000,
-		Session:      &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
+		PostBulletin:        true,
+		MaxTurns:            3,
+		MaxTokens:           16_000,
+		MaxCompletionTokens: 1_000,
+		Session:             &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
 	}, &HypothesisHook{}, sharedBoard)
 
 	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
@@ -326,6 +330,9 @@ func (c *unitScriptedClient) Generate(ctx context.Context, messages []agentgo.Me
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, messages)
+	if len(c.responses) == 0 {
+		return nil, fmt.Errorf("unexpected model request after scripted responses were exhausted")
+	}
 	response := c.responses[0]
 	c.responses = c.responses[1:]
 	return response, nil

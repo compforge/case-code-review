@@ -37,6 +37,9 @@ func partition(messages []agentgo.AgentMessage, recentTokens int) []segment {
 	for i, message := range messages {
 		if _, ok := message.(FixedContext); ok {
 			taskAnchor = i
+		} else if native, ok := message.(agentgo.Message); taskAnchor < 0 && ok && native.Role == agentgo.RoleUser {
+			// Bare Harness executions can supply the initiating task as a native message.
+			taskAnchor = i
 		}
 	}
 	var segments []segment
@@ -48,8 +51,8 @@ func partition(messages []agentgo.AgentMessage, recentTokens int) []segment {
 			kind = fixed
 		} else if material, ok := message.(interface{ RequiredMaterial() bool }); ok && material.RequiredMaterial() && i > taskAnchor {
 			kind = fixed
-		} else if keeper, ok := message.(FixedContext); ok && i == taskAnchor {
-			kind, message = fixed, keeper.FixedContext()
+		} else if i == taskAnchor {
+			kind = fixed
 		}
 		if len(segments) == 0 || segments[len(segments)-1].zone != kind {
 			segments = append(segments, segment{zone: kind})

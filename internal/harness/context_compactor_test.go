@@ -19,7 +19,7 @@ import (
 func TestContextBudgetFailureStopsBeforeModel(t *testing.T) {
 	manager := newContextManager(ExecutionSpec{ContextWindow: 100, FileEvictEnabled: true}, &scriptedClient{})
 	input := []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))}
-	projection, err := manager.Compact(t.Context(), agentgo.TransformContext{Messages: input}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
 	if !errors.Is(err, compactor.ErrBudget) || projection.Changed {
 		t.Fatalf("budget failure = %v, committed=%v", err, projection.Changed)
 	}
@@ -33,7 +33,7 @@ func TestContextZoneReportUsesTimeline(t *testing.T) {
 	}
 	ctx := operation.NewContext(t.Context(), operation.Ref{ReviewID: id})
 	manager := newContextManager(ExecutionSpec{ContextWindow: 400, FileEvictEnabled: true}, &scriptedClient{})
-	_, err := manager.Compact(ctx, agentgo.TransformContext{Messages: []agentgo.AgentMessage{msg.FixedText("user", "review the file"), msg.NewFile("example.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}}, agentgo.CompactReasonThreshold)
+	_, err := manager.Compact(ctx, agentgo.CompactInput{Messages: []agentgo.AgentMessage{msg.FixedText("user", "review the file"), msg.NewFile("example.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,6 @@ func TestContextCompactionReplay(t *testing.T) {
 	var fixture struct {
 		Messages []agentgo.Message `json:"messages"`
 		Result   msg.LLMToolResult `json:"result"`
-		Ratio    float64           `json:"ratio"`
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil {
 		t.Fatal(err)
@@ -87,31 +86,22 @@ func TestContextCompactionReplay(t *testing.T) {
 	}
 	input, _ = normalizeContextMessages(input)
 	before := agentcontext.EstimateTotal(input)
-	legacy, err := agentcontext.NewMessageCompactor().Compact(t.Context(), agentgo.TransformContext{Messages: input}, fixture.Ratio)
+	policy := newContextCompactor(ExecutionSpec{FileEvictEnabled: true}, &scriptedClient{responses: []*agentgo.LLMResponse{{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock("<summary>older evidence</summary>")}}}}}, before, before/5)
+	change, err := policy.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := newContextCompactor(ExecutionSpec{FileEvictEnabled: true}, &scriptedClient{}, before, before/5)
-	view, err := policy.Compact(t.Context(), agentgo.TransformContext{Messages: input}, fixture.Ratio)
+	if change != nil && change.End > latest {
+		t.Fatal("fresh result entered replacement")
+	}
+	view, err := change.Apply(input)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view) != len(input) {
-		t.Fatal("unexpected summary in deterministic message-compaction replay")
+	if view[len(view)-(len(input)-latest)].TextContent() != input[latest].TextContent() {
+		t.Fatal("fresh result changed")
 	}
-	rawChars := len([]rune(input[latest].TextContent()))
-	legacyChars := len([]rune(legacy[latest].TextContent()))
-	newChars := len([]rune(view[latest].TextContent()))
-	if legacyChars >= rawChars/2 {
-		t.Fatal("fixture did not reproduce aggressive fresh-result trimming")
-	}
-	if newChars != rawChars {
-		t.Fatal("fresh evidence was trimmed by zone policy")
-	}
-	if agentcontext.EstimateTotal(view) > int(float64(before)*fixture.Ratio) {
-		t.Fatal("replay exceeded target budget")
-	}
-	t.Logf("estimated_tokens before=%d legacy=%d zone=%d; fresh_result_chars raw=%d legacy=%d zone=%d", before, agentcontext.EstimateTotal(legacy), agentcontext.EstimateTotal(view), rawChars, legacyChars, newChars)
+
 }
 
 func TestExecutionReportsContextBudgetAsTruncated(t *testing.T) {

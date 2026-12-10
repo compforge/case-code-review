@@ -13,20 +13,10 @@ import (
 
 // newContextCompactor wires CCR policy to AgentGo's context engine.
 func newContextCompactor(spec ExecutionSpec, model agentgo.ChatModel, window, reserve int) agentcontext.Compactor {
-	var stages []compactor.Stage
-	if spec.FileEvictEnabled {
-		stages = append(stages, compactor.Stage{Name: "message", Compactor: &compactor.MessageCompactor{}})
+	return &compactor.ZoneCompactor{
+		KeepRecentTokens: max(window/4, 1), LimitTokens: window - reserve, Window: window, EvictFiles: spec.FileEvictEnabled, Observe: recordZoneCompaction,
+		Summary: agentcontext.NewSummaryCompactor(agentcontext.FullSummaryConfig{Model: model, ContextWindow: window, ReserveTokens: reserve, KeepRecentTokens: 1, SystemPrompt: spec.CompressionSystemPrompt, SummaryPrompt: spec.CompressionPrompt}),
 	}
-	stages = append(stages,
-		compactor.Stage{Name: "tool_result", Compactor: &compactor.ToolResultCompactor{}},
-		compactor.Stage{Name: "light_trim", Compactor: compactor.NewLightTrimCompactor(compactor.LightTrimConfig{})},
-		compactor.Stage{Name: "summary", Compactor: compactor.NewSummaryCompactor(compactor.SummaryConfig{
-			Model: model, ReserveTokens: reserve,
-			SystemPrompt: spec.CompressionSystemPrompt, SummaryPrompt: spec.CompressionPrompt,
-			UpdateSummaryPrompt: spec.CompressionUpdatePrompt,
-		})},
-	)
-	return &compactor.ZoneCompactor{KeepRecentTokens: max(window/4, 1), LimitTokens: window - reserve, Stages: stages, Observe: recordZoneCompaction}
 }
 
 func recordZoneCompaction(ctx context.Context, report compactor.Report) {

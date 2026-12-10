@@ -20,10 +20,6 @@ func (v *ToolView) ToMessage() (agentgo.Message, bool) {
 	m.Content = []agentgo.ContentBlock{agentgo.TextBlock(v.content)}
 	return m, include
 }
-func (v *ToolView) Compact(expect float64) (agentgo.AgentMessage, float64) {
-	next, ratio := v.AgentMessage.Compact(expect)
-	return limitToolMessage(next), ratio
-}
 func (v *ToolView) ToolName() string {
 	if named, ok := v.AgentMessage.(interface{ ToolName() string }); ok {
 		return named.ToolName()

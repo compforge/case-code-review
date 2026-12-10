@@ -8,15 +8,14 @@ import (
 
 	"github.com/compforge/agentgo"
 	agentcontext "github.com/compforge/agentgo/context"
-	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
 
-type contextCompactorFunc func(context.Context, agentgo.TransformContext, float64) ([]agentgo.AgentMessage, error)
+type contextCompactorFunc func(context.Context, agentgo.CompactInput, agentgo.CompactReason) (*agentgo.HistoryReplacement, error)
 
-func (f contextCompactorFunc) Compact(ctx context.Context, input agentgo.TransformContext, expect float64) ([]agentgo.AgentMessage, error) {
-	return f(ctx, input, expect)
+func (f contextCompactorFunc) Compact(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason) (*agentgo.HistoryReplacement, error) {
+	return f(ctx, input, reason)
 }
 
 func TestContextSyncKeepsActualRequestCoverage(t *testing.T) {
@@ -26,26 +25,32 @@ func TestContextSyncKeepsActualRequestCoverage(t *testing.T) {
 	manager.Sync(baseline)
 	// A recovery view can omit raw baseline evidence. Only content sent to the
 	// model may suppress read_files, including after its response is accepted.
-	if _, err := manager.Transform(t.Context(), agentgo.TransformContext{Messages: baseline[:1]}); err != nil {
+	if _, err := manager.Project(t.Context(), agentgo.ProjectInput{Messages: baseline[:1]}); err != nil {
 		t.Fatal(err)
 	}
-	if got := manager.Snapshot(); got.TranscriptMessages != 2 || got.ActiveMessages != 1 {
+	if got := manager.Snapshot(); got.TranscriptMessages != 2 || got.ActiveMessages != 2 {
 		t.Fatalf("transform replaced baseline: %+v", got)
 	}
 	manager.Sync(append(baseline, agentgo.Message{Role: agentgo.RoleAssistant}))
 	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); covered {
 		t.Fatal("raw baseline suppressed a legitimate reread")
 	}
-	if _, err := manager.Transform(t.Context(), agentgo.TransformContext{Messages: baseline}); err != nil {
+	request := agentgo.Execution{Kind: agentgo.ExecutionKindModel, ID: "model-1", Attempt: 1}
+	_, err := manager.Project(agentgo.ContextWithExecution(t.Context(), request), agentgo.ProjectInput{Messages: baseline})
+	if err != nil {
 		t.Fatal(err)
 	}
+	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); covered {
+		t.Fatal("speculative projection published coverage")
+	}
+	manager.observeRequest(request)
 	manager.Sync(append(baseline, agentgo.Message{Role: agentgo.RoleAssistant}))
 	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); !covered {
 		t.Fatal("accepting a response lost actual request coverage")
 	}
 }
 
-func TestContextCompactionUsesBaselineBeforeMaterialProjection(t *testing.T) {
+func TestContextCompactionUsesProjectedBudgetAndRawSource(t *testing.T) {
 	body := strings.Repeat("document evidence ", 100)
 	messages := []agentgo.AgentMessage{newMaterialTestMessage("first", "", "", body), newMaterialTestMessage("second", "", "", body)}
 	projected := ProjectContext(messages, msg.Artifacts(messages), true)
@@ -56,18 +61,21 @@ func TestContextCompactionUsesBaselineBeforeMaterialProjection(t *testing.T) {
 	window := ((baselineTokens + viewTokens) / 2) * 5 / 4
 	manager := newContextManager(ExecutionSpec{ContextWindow: window, FileDedupEnabled: true}, nil)
 	calls := 0
-	manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{ContextWindow: window, ReserveTokens: max(window/5, 1), Compactor: contextCompactorFunc(func(_ context.Context, input agentgo.TransformContext, _ float64) ([]agentgo.AgentMessage, error) {
+	manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{ContextWindow: window, ReserveTokens: max(window/5, 1), Compactor: contextCompactorFunc(func(_ context.Context, input agentgo.CompactInput, _ agentgo.CompactReason) (*agentgo.HistoryReplacement, error) {
 		calls++
 		if len(input.Messages) != 2 || !strings.Contains(input.Messages[1].TextContent(), body) {
 			t.Error("request-local reference entered compaction")
 		}
-		return input.Messages, nil
+		return nil, nil
 	})})
-	if _, err := manager.Compact(t.Context(), agentgo.TransformContext{Messages: messages}, agentgo.CompactReasonThreshold); err != nil {
+	if _, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold); err != nil {
 		t.Fatal(err)
 	}
 	if calls != 1 {
-		t.Fatalf("projection incorrectly suppressed baseline compaction: calls=%d", calls)
+		t.Fatal("missing history compaction")
+	}
+	if _, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: messages, RequestTokens: &viewTokens}, agentgo.CompactReasonThreshold); err != nil || calls != 1 {
+		t.Fatalf("projected request fits: calls=%d error=%v", calls, err)
 	}
 }
 
@@ -77,7 +85,7 @@ func TestZoneCompactionReceivesStagedArtifactsAndPublishesAcceptedEvent(t *testi
 			failure := errors.New("archive failed")
 			manager := newContextManager(ExecutionSpec{ContextWindow: 400}, nil)
 			calls, models, commits, compactEvents := 0, 0, 0, 0
-			stage := contextCompactorFunc(func(_ context.Context, input agentgo.TransformContext, _ float64) ([]agentgo.AgentMessage, error) {
+			stage := contextCompactorFunc(func(_ context.Context, input agentgo.CompactInput, _ agentgo.CompactReason) (*agentgo.HistoryReplacement, error) {
 				calls++
 				if _, ok := input.Artifacts.GetArtifact("test:retained"); !ok {
 					t.Error("zone stage lost artifacts")
@@ -88,11 +96,10 @@ func TestZoneCompactionReceivesStagedArtifactsAndPublishesAcceptedEvent(t *testi
 				if fail {
 					return nil, failure
 				}
-				reduced, _ := input.Messages[0].Compact(0)
-				return []agentgo.AgentMessage{reduced}, nil
+				return &agentgo.HistoryReplacement{Start: 1, End: 2, Messages: []agentgo.AgentMessage{agentgo.UserMsg("archived")}}, nil
 			})
 			manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{ContextWindow: 400, ReserveTokens: 80,
-				Compactor: &compactor.ZoneCompactor{KeepRecentTokens: 1, LimitTokens: 320, Stages: []compactor.Stage{{Name: "archive", Compactor: stage}}},
+				Compactor: stage,
 			})
 			var final *agentgo.AgentState
 			for event := range agentgo.AgentLoop(t.Context(), []agentgo.AgentMessage{msg.FixedText("user", "review"), msg.NewFile("old.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}, agentgo.AgentContext{}, agentgo.LoopConfig{

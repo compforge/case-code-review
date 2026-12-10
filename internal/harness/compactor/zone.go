@@ -13,11 +13,6 @@ import (
 
 var ErrBudget = errors.New("context compaction cannot meet token budget")
 
-type Stage struct {
-	Name      string
-	Compactor agentcontext.Compactor
-}
-
 type ZoneStats struct {
 	Messages int
 	Tokens   int
@@ -34,101 +29,129 @@ type Report struct {
 	Err                    error
 }
 
-// ZoneCompactor protects instructions and complete recent rounds around every
-// history strategy. Priority orders reductions inside history, not protection.
+// ZoneCompactor owns review boundaries. AgentGo generates the checkpoint and
+// validates the final raw-history replacement before publishing it.
 type ZoneCompactor struct {
 	KeepRecentTokens int
-	// LimitTokens bounds explicit/overflow compaction, where expect is zero.
-	LimitTokens int
-	Stages      []Stage
-	Observe     func(context.Context, Report)
+	LimitTokens      int
+	Window           int
+	Summary          agentgo.Compactor
+	EvictFiles       bool
+	Observe          func(context.Context, Report)
 }
 
-func (c *ZoneCompactor) Compact(ctx context.Context, input agentgo.TransformContext, expect float64) (result []agentgo.AgentMessage, err error) {
+func (c *ZoneCompactor) Compact(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason) (change *agentgo.HistoryReplacement, err error) {
 	messages := input.Messages
-	before := agentcontext.EstimateTotal(messages)
-	if expect >= 1 || len(messages) == 0 {
-		return messages, nil
+	report := Report{Started: time.Now(), Before: agentcontext.EstimateTotal(messages), Target: c.LimitTokens}
+	if input.RequestTokens != nil {
+		report.Before = *input.RequestTokens
 	}
-	report := Report{Started: time.Now(), Before: before, After: before, Target: int(float64(before) * max(0, expect))}
+	report.After = report.Before
 	defer func() {
 		report.Duration, report.Err = time.Since(report.Started), err
 		if c.Observe != nil {
 			c.Observe(ctx, report)
 		}
 	}()
-	if err = validateTools(messages); err != nil {
+	if err := validateTools(messages); err != nil {
 		return nil, err
 	}
 	parts := partition(messages, c.KeepRecentTokens)
 	for _, part := range parts {
 		stats := &report.History
-		if part.zone == fixed {
+		switch part.zone {
+		case fixed:
 			stats = &report.Fixed
-		}
-		if part.zone == active {
+		case active:
 			stats = &report.Active
 		}
 		stats.Messages += len(part.messages)
 		stats.Tokens += agentcontext.EstimateTotal(part.messages)
 	}
-	protected := report.Fixed.Tokens + report.Active.Tokens
-	// expect=0 is AgentGo's explicit/manual strongest-reduction request, not a
-	// demand for an empty prompt. Automatic requests must meet their budget.
-	forced := expect <= 0
-	if forced {
-		report.Target = before
-		if c.LimitTokens > 0 {
-			report.Target = c.LimitTokens
-		}
-	}
-	if protected > report.Target || (protected == report.Target && report.History.Tokens > 0) {
-		return nil, fmt.Errorf("%w: protected=%d target=%d", ErrBudget, protected, report.Target)
-	}
-	historyTarget := max(0, report.Target-protected)
-	remaining := report.History.Tokens
-	for _, stage := range c.Stages {
-		if !forced && remaining <= historyTarget {
-			break
-		}
-		used := false
-		for i := range parts {
-			part := &parts[i]
-			if part.zone != history || len(part.messages) == 0 {
-				continue
+	start := 0
+	for _, part := range parts {
+		end := start + len(part.messages)
+		if part.zone == history {
+			if c.EvictFiles && report.Active.Messages == 0 {
+				change = evictPreload(messages[start:end], start, report.Before-c.LimitTokens)
 			}
-			if !forced && remaining <= historyTarget {
-				break
+			if change == nil && c.Summary != nil {
+				change, err = c.summarize(ctx, input, reason, start, end)
+				if err != nil {
+					return nil, err
+				}
 			}
-			tokens := agentcontext.EstimateTotal(part.messages)
-			ratio := 0.0
-			if !forced && tokens > 0 {
-				ratio = float64(max(0, tokens-(remaining-historyTarget))) / float64(tokens)
-			}
-			if !used {
-				report.Stages = append(report.Stages, stage.Name)
-				used = true
-			}
-			stageInput := input
-			stageInput.Messages = part.messages
-			next, stageErr := stage.Compactor.Compact(ctx, stageInput, ratio)
-			if stageErr != nil {
-				return nil, fmt.Errorf("history %s: %w", stage.Name, stageErr)
-			}
-			after := agentcontext.EstimateTotal(next)
-			if after < tokens {
-				part.messages = next
-				remaining -= tokens - after
+			if change != nil {
+				if _, err := change.Apply(messages); err != nil {
+					return nil, err
+				}
+				saved := agentcontext.EstimateTotal(messages[change.Start:change.End]) - agentcontext.EstimateTotal(change.Messages)
+				if saved <= 0 {
+					change = nil
+					start = end
+					continue
+				}
+				report.After = max(0, report.Before-saved)
+				if change.Summarized {
+					report.Stages = []string{"summary"}
+				} else {
+					report.Stages = []string{"file_evict"}
+				}
+				return change, nil
 			}
 		}
+		start = end
 	}
-	result = flatten(parts)
-	report.After = agentcontext.EstimateTotal(result)
-	if err = validateTools(result); err != nil {
+	if reason == agentgo.CompactReasonOverflow || (c.Window > 0 && report.Before >= c.Window) {
+		return nil, fmt.Errorf("%w: protected review context has no reducible history (input=%d window=%d)", ErrBudget, report.Before, c.Window)
+	}
+	return nil, nil
+}
+
+// Supply one real lookahead message as the boundary AgentGo must keep.
+func (c *ZoneCompactor) summarize(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason, start, end int) (*agentgo.HistoryReplacement, error) {
+	scope := input
+	scope.Messages = input.Messages[start:min(end+1, len(input.Messages))]
+	if build := input.BuildRequest; build != nil {
+		scope.BuildRequest = func(ctx context.Context, prefix []agentgo.AgentMessage) (agentgo.LLMRequest, error) {
+			return build(ctx, input.Messages[:start+len(prefix)])
+		}
+	}
+	change, err := c.Summary.Compact(ctx, scope, reason)
+	if err != nil || change == nil {
 		return nil, err
 	}
-	if report.After > report.Target {
-		return nil, fmt.Errorf("%w: after=%d target=%d", ErrBudget, report.After, report.Target)
+	if change.Start < 0 || change.End > end-start {
+		return nil, fmt.Errorf("summary crosses protected review history")
 	}
-	return result, nil
+	change.Start += start
+	change.End += start
+	return change, nil
+}
+
+// evictPreload selects the least important reconstructible preload before the
+// first assistant round. Required review material was excluded by partition.
+func evictPreload(messages []agentgo.AgentMessage, offset, deficit int) *agentgo.HistoryReplacement {
+	var change *agentgo.HistoryReplacement
+	var priority int
+	for i, message := range messages {
+		source, ok := message.(interface {
+			Priority() int
+			Compact(float64) (agentgo.AgentMessage, float64)
+		})
+		if !ok || change != nil && source.Priority() >= priority {
+			continue
+		}
+		before := agentcontext.EstimateTokens(message)
+		raw := agentcontext.EstimateTokens(message.Raw())
+		if raw == 0 || message.GetRole() == agentgo.RoleTool || message.HasToolCalls() {
+			continue
+		}
+		next, _ := source.Compact(float64(max(0, before-max(1, deficit))) / float64(raw))
+		if next != nil && agentcontext.EstimateTokens(next) < before {
+			change = &agentgo.HistoryReplacement{Start: offset + i, End: offset + i + 1, Messages: []agentgo.AgentMessage{next}}
+			priority = source.Priority()
+		}
+	}
+	return change
 }

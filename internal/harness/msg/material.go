@@ -16,7 +16,7 @@ type MaterialMessage interface {
 
 // TransformMaterials only reuses a body registered and visible in this request.
 // Historical registration never licenses a dangling reference.
-func TransformMaterials(input agentgo.TransformContext) []agentgo.AgentMessage {
+func TransformMaterials(input agentgo.ProjectInput) []agentgo.AgentMessage {
 	artifacts := Artifacts(input.Messages)
 	if input.Artifacts != nil {
 		artifacts = input.Artifacts.ListArtifacts()
