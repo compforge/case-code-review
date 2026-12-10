@@ -74,7 +74,7 @@
                     "medium",
                     "low"
                   ],
-                  "description": "The severity of the issue. critical = correctness/security defects that will break production behavior; high = real defects with significant impact; medium = real but bounded impact; low = polish."
+                  "description": "Severity justified by the demonstrated impact, using the review criteria in the system prompt."
                 }
               },
               "required": [

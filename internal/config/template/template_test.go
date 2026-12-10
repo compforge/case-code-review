@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
 func TestLoadScanDefault_BudgetParsed(t *testing.T) {
@@ -122,6 +124,56 @@ func TestLoadDefault_PlaceholdersPresent(t *testing.T) {
 				t.Errorf("content does not contain %q", tt.placeholder)
 			}
 		})
+	}
+}
+
+func TestSeverityGuideMatchesFindingLevels(t *testing.T) {
+	var levels map[string]struct {
+		Criterion string   `json:"criterion"`
+		Examples  []string `json:"examples"`
+	}
+	if err := json.Unmarshal([]byte(severityGuide), &levels); err != nil {
+		t.Fatal(err)
+	}
+	want := unit.Severities()
+	if len(levels) != len(want) {
+		t.Fatalf("severity.json defines %d levels, want %v", len(levels), want)
+	}
+	for _, level := range want {
+		entry := levels[level]
+		if strings.TrimSpace(entry.Criterion) == "" || len(entry.Examples) == 0 {
+			t.Errorf("%s needs a criterion and at least one example", level)
+		}
+		for _, example := range entry.Examples {
+			if strings.TrimSpace(example) == "" {
+				t.Errorf("%s contains an empty example", level)
+			}
+		}
+	}
+}
+
+func TestGradingStagesReceiveSeverityGuide(t *testing.T) {
+	review, err := LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := LoadScanDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for stage, task := range map[string]*LlmConversation{
+		"plan": review.PlanTask, "R1": &review.MainTask,
+		"R2": review.HypothesisReviewTask, "scan": &scan.MainTask,
+	} {
+		var copies int
+		for _, msg := range task.Messages {
+			if msg.Role == "system" {
+				copies += strings.Count(msg.Content, strings.TrimSpace(severityGuide))
+			}
+		}
+		if copies != 1 {
+			t.Errorf("%s system prompt contains %d copies of severity.json, want one", stage, copies)
+		}
 	}
 }
 

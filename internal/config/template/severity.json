@@ -1,0 +1,26 @@
+{
+  "critical": {
+    "criterion": "A demonstrated severe production correctness or security failure, such as irreversible data loss.",
+    "examples": [
+      "A migration irreversibly deletes active customer records."
+    ]
+  },
+  "high": {
+    "criterion": "A demonstrated defect that breaks a significant user workflow or security guarantee.",
+    "examples": [
+      "The billing export drops the final partial page, so invoices are omitted from every affected export."
+    ]
+  },
+  "medium": {
+    "criterion": "A demonstrated defect with bounded impact on a limited path or subset of inputs.",
+    "examples": [
+      "The page counter shows one extra page for exact multiples of the page size. All records remain accessible."
+    ]
+  },
+  "low": {
+    "criterion": "The only verified issue is missing test coverage, even on a critical path, or another small actionable improvement.",
+    "examples": [
+      "Tests exercise only full pages and omit the partial final page. No incorrect pagination behavior has been demonstrated."
+    ]
+  }
+}
