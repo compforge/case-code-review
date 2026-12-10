@@ -15,13 +15,13 @@ import (
 // +case:id=review_material_admission,desc=`Dependencies and fixtures are not Git ignored`,expect=`Explicit CCR exclusions keep them outside graph material budgets`
 func TestRepositoryUsesExplicitMaterialExclusions(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"keep.go", "vendor/bad.go", "node_modules/bad.go", "testdata/bad.go", ".codex/bad.go", ".cache/bad.go", "dist/bad.go", "bad.gen.go", "schema.capnp.go", "api.pb.gw.go", ".casecodereview/bad.go", "target/bad.go", ".venv/bad.py", "bundle.min.js"} {
+	for _, name := range []string{"keep.go", "vendor/bad.go", "node_modules/bad.go", "testdata/bad.go", ".codex/bad.go", ".cache/bad.go", "dist/bad.go", "bad.gen.go", "schema.capnp.go", "api.pb.gw.go", ".casecodereview/bad.go", "target/keep.go", ".venv/bad.py", "bundle.min.js"} {
 		file := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 			t.Fatal(err)
 		}
 		data := "invalid source"
-		if name == "keep.go" {
+		if name == "keep.go" || name == "target/keep.go" {
 			data = "package p\nfunc Keep(){}\n"
 		}
 		if err := os.WriteFile(file, []byte(data), 0600); err != nil {
@@ -32,7 +32,7 @@ func TestRepositoryUsesExplicitMaterialExclusions(t *testing.T) {
 	if index.Graph == nil || len(index.Gaps) != 0 {
 		t.Fatalf("graph failed: %+v", index)
 	}
-	if len(index.Sources) != 1 || index.Sources["keep.go"] == "" {
+	if len(index.Sources) != 2 || index.Sources["keep.go"] == "" || index.Sources["target/keep.go"] == "" {
 		t.Fatalf("review exclusions lost: %v", index.Sources)
 	}
 }
