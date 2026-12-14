@@ -1,15 +1,11 @@
 package llm
 
 import (
-	"context"
 	"io"
-
 	"net/http"
 	"net/http/httptrace"
 	"sync"
 	"time"
-
-	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 const (
@@ -166,17 +162,4 @@ func (p *requestTrace) attributes() map[string]any {
 		attrs[key] = value
 	}
 	return attrs
-}
-
-// ModelRequestMiddleware keeps transport phase evidence available even when the
-// executor returns on cancellation before the provider goroutine terminates.
-func ModelRequestMiddleware(ctx context.Context, call chat.ModelExecution, next chat.ModelExecuteFunc) (chat.ModelResult, error) {
-	progress := newRequestTrace()
-	ctx = context.WithValue(ctx, requestTraceKey{}, progress)
-	result, err := next(ctx, call)
-	progress.finish()
-	if err != nil && DescribeError(err) == nil && progress.attributes()["http_attempts"] != 0 {
-		err = annotateRequestError(ctx, err, progress)
-	}
-	return result, err
 }

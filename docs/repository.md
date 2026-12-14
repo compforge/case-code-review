@@ -1,11 +1,13 @@
-# Project Knowledge：Repository / Component / FileRole
+# Repository 与评审目标
 
-## 1. 理念 / 概念
+一份 diff 可能同时改了入口代码、依赖清单和版本文件。仓库结构与作者声明的契约共同构成 Project Knowledge。CCR 先确定文件在项目中的角色，再决定哪些改动要单独评审、哪些只作为上下文。两个步骤共用同一份仓库快照。
 
-Project Knowledge 解释一份代码在当前项目里扮演什么角色，以及项目希望它守住什么契约。它不解析
-函数调用，也不判断 Finding；它包含两类知识：Repository / Component / FileRole 等结构知识，以及
-`spec / case / link / rule / doc` 等作者声明的 Biz Knowledge。前者决定代码如何组织，后者说明代码
-为什么这样工作。
+| 问题 | 事实来源 | 消费方 |
+|---|---|---|
+| 文件属于哪个工程，承担什么职责？ | RepoKit 识别 Component 和 FileRole，CCR 补充材料标签 | Runner 选择本次评审的目标和项目上下文 |
+| 作者要求代码守住什么契约？ | 作者声明的 `spec / case / link / rule / doc`，由 [Language](language.md) 协助定位 | [Formation](unit-model.md) 在 Unit 范围确定后挂载 Clue |
+
+## 1. Repository、Component 与文件角色
 
 ```text
 Repository
@@ -56,12 +58,12 @@ Repository 布局必须面向 workspace、range target 或 commit target 对应�
 
 ### 2.2 将稳定角色投影为当前 Review 策略
 
-Project 只回答文件是什么，Runner 再决定本次 Unit Review 如何消费它：
+Runner 按文件角色选择评审范围。
 
 ```text
 Change ─▶ Component / FileRole
               ├─ source ───────────────▶ Unit target
-              │    └─ entrypoint / handler / test ─▶ project Clue
+              │    └─ entrypoint / handler ─▶ project Clue
               ├─ manifest / lock ─────▶ Component context
               └─ version ─────────────▶ no Unit Review
 ```
@@ -109,14 +111,10 @@ DiffMap。用户显式 include/exclude 保留
 decorator 可提供 `handler` 提示，`main.py` 中名为 `FastAPI` 的调用可提供 entrypoint 提示。
 这些是名称与结构约定，不证明实际绑定到某个框架；`routers/`、`routes.py`、`handlers/` 等路径名本身不提供 handler 提示。
 
-同样，Language 识别注释、装饰器、symbol-id / fqn 和 relation，负责把 `spec / case / link / rule / doc`
-绑定到具体代码；Project Knowledge 负责这些声明表达的契约和业务场景。知识分类不要求把现有实现
-强行搬进 `internal/project`：结构分类仍由该包负责，作者契约仍可由 `spec-case`、配置与 Unit Clue
-各自承载，最终在 Project Knowledge 视角下统一投影给 Review。
-
-Project Clue 在 Unit scope 最终确定后挂载：source 自身的 entrypoint / handler 角色形成 `self/project`
-Clue；同 Component 中变化的 manifest / lock 形成 `project/project` Clue。这样 Project 负责稳定事实，
-Unit 负责当前行为范围，prompt 排版仍由各 Review 阶段决定。
+`internal/project` 负责结构分类。作者契约通过 spec-case 与配置进入评审，由源码身份关联到声明。
+例如一处 handler 修改伴随同 Component 的依赖清单变更，handler 作为源码进入 Fragment 拆分，
+其角色随 `self/project` Clue 提供。清单变更随 `project/project` Clue 提供。只有清单变化时，默认不会因此启动 R1。
+是否把两个源码改动放入一个 Unit 由 [分组策略](unit-model.md) 决定。
 
 ## 3. 关键设计
 
@@ -141,12 +139,9 @@ Repository 可以包含多个语言和多个 Component。项目上下文按 Repo
 新语言的工程发现与通用角色进入 RepoKit；语言声明和入口语义进入 CodeGraph；CCR 只补充角色到 Review 的投影。
 跨仓测试覆盖 nested component、polyglot、unknown、role composition 及历史快照，Language 继续消费 CodeGraph 的解析结果。
 
-长期方向是让 Repository 提供开发与 review 共同消费的记忆文件，共享项目约定、历史决策和业务背景。
-具体存储协议待定义。
-
 ## References
 
-- [`AGENTS.md`](../AGENTS.md) — Project Knowledge 的全局职责
+- [`AGENTS.md`](../AGENTS.md) — CCR 与 RepoKit 的职责边界
 - [`unit-model.md`](unit-model.md) — Project 事实如何参与 Unit formation 与 Clue 组织
 - [`language.md`](language.md) — decorator、call、symbol 等源码事实的 owner
 - [评审流程](review-pipeline.md#r1-公安侦查-unit-review) — R1 如何消费项目 Clue

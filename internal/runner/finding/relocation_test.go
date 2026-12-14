@@ -8,7 +8,6 @@ import (
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
-	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/unit/change"
 )
 
@@ -17,7 +16,7 @@ type mockModel struct {
 	err      error
 }
 
-func (m *mockModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (m *mockModel) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 
 	return m.response, m.err
 }
@@ -212,9 +211,4 @@ func TestExtractCodeBlock(t *testing.T) {
 			}
 		})
 	}
-}
-
-func (m *mockModel) SupportsTools() bool { return true }
-func (m *mockModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return m.Generate(ctx, messages, tools, opts...) })
 }

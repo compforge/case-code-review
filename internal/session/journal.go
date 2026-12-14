@@ -222,7 +222,7 @@ func (s *Session) LoadCheckpoint() (v chat.AgentSnapshot, ok bool, err error) {
 }
 func (r *Run) Record(e chat.Event) error {
 	switch e.Type {
-	case chat.EventModelStream, chat.EventToolQueued, chat.EventToolInvokeStart, chat.EventToolInvokeEnd, chat.EventContextPrepareStart, chat.EventContextPrepareEnd:
+	case chat.EventToolQueued, chat.EventToolInvokeStart, chat.EventToolInvokeEnd, chat.EventContextPrepareStart, chat.EventContextPrepareEnd:
 		return nil
 	}
 	data := EventData{ModelCall: e.ModelCall, ModelRequest: e.ModelRequest, ModelAttempt: e.ModelAttempt, Tool: e.Tool, ToolID: e.ToolID, Args: e.Args, ToolResult: e.ToolResult, IsError: e.IsError, Compaction: e.Compaction, ContextItems: e.ContextItems, LengthRecovery: e.LengthRecovery, Summary: e.Summary, TurnIndex: e.TurnIndex}

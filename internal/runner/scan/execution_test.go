@@ -118,7 +118,7 @@ type scanScriptedClient struct {
 	responses []*chat.LLMResponse
 }
 
-func (c *scanScriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (c *scanScriptedClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	response := c.responses[0]
@@ -167,9 +167,4 @@ func recordedRequests(t *testing.T, review *recording.Review) []map[string]any {
 		}
 	}
 	return records
-}
-
-func (c *scanScriptedClient) SupportsTools() bool { return true }
-func (c *scanScriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

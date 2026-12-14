@@ -278,16 +278,12 @@ type assessmentScriptedClient struct {
 
 type blockingAssessmentClient struct{}
 
-func (c *blockingAssessmentClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (c *blockingAssessmentClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
-func (c *assessmentScriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(opts)
-	request := chat.LLMRequest{Messages: messages,
-		Tools: tools, Config: &config}
-
+func (c *assessmentScriptedClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	c.requests = append(c.requests, request)
 	response := c.responses[0]
 	c.responses = c.responses[1:]
@@ -362,14 +358,4 @@ func TestReviewAppendsHypothesisWithFreshExecutionState(t *testing.T) {
 	if strings.Count(text, "stable verification rules") != 1 || !strings.Contains(text, "hyp-first") || !strings.Contains(text, "hyp-second") || !strings.Contains(text, `"accepted":"hyp-first"`) {
 		t.Fatalf("second request did not append to the first conversation: %s", text)
 	}
-}
-
-func (c *blockingAssessmentClient) SupportsTools() bool { return true }
-func (c *blockingAssessmentClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
-}
-
-func (c *assessmentScriptedClient) SupportsTools() bool { return true }
-func (c *assessmentScriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

@@ -59,24 +59,13 @@ type summaryModel struct {
 	fail       bool
 }
 
-func (m *summaryModel) Generate(_ context.Context, messages []chat.Message, _ []chat.ToolSpec, _ ...chat.CallOption) (*chat.LLMResponse, error) {
+func (m *summaryModel) Generate(_ context.Context, request chat.LLMRequest, _ chat.ModelProgress) (*chat.LLMResponse, error) {
 	m.calls++
 	if m.fail {
 		return nil, errors.New("summary failed")
 	}
 	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, StopReason: m.stopReason, Content: []chat.ContentBlock{chat.TextBlock("<summary>Confirmed evidence: older source checked.</summary>")}}}, nil
 }
-func (m *summaryModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	response, err := m.Generate(ctx, messages, tools, opts...)
-	if err != nil {
-		return nil, err
-	}
-	ch := make(chan chat.StreamEvent, 1)
-	ch <- chat.StreamEvent{Type: chat.StreamEventDone, Message: response.Message}
-	close(ch)
-	return ch, nil
-}
-func (*summaryModel) SupportsTools() bool { return false }
 
 func TestZoneCompactorPreservesTaskAndRecentParallelRound(t *testing.T) {
 	task := msg.FixedText("user", "review this change")

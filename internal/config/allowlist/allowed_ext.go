@@ -12,7 +12,7 @@ func IsAllowedExt(ext string) bool { return language.IsReviewableExtension(ext) 
 // IsExcluded consumes captured classification; it does not reclassify Changes.
 // +spec=`Test source is eligible for review; generated artifacts and fixtures remain excluded by default`
 // +why=`A material's role is stable even when callers override review selection`
-// +link=component://docs/project.md
+// +link=component://docs/repository.md
 func IsExcluded(tags []cg.Tag) bool {
 	for _, tag := range tags {
 		switch tag {

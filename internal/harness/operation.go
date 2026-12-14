@@ -56,7 +56,7 @@ func (r *executionOperations) bind(ctx context.Context, kind string, e chat.Exec
 	}
 	return operation.NewContext(ctx, operation.Ref{ReviewID: r.reviewID, OperationID: r.coordinate(kind, e)})
 }
-func (r *executionOperations) model(ctx context.Context, e chat.ModelExecution, next chat.ModelExecuteFunc) (chat.ModelResult, error) {
+func (r *executionOperations) model(ctx context.Context, e chat.ModelExecution, next chat.ModelExecuteFunc) (chat.LLMResponse, error) {
 	return next(r.bind(ctx, "model", e.Execution), e)
 }
 func (r *executionOperations) tool(ctx context.Context, e chat.ToolExecution, next chat.ToolExecuteFunc) (chat.ToolResult, error) {

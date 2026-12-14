@@ -12,7 +12,7 @@ const ReviewDataTag cg.Tag = "review_data"
 // TagRules extends shared naming conventions only with CCR-owned material.
 // +spec=`Diff, scan and graph classify materials with the same rules; review eligibility never removes factual tags`
 // +why=`Replacing a builtin tag family prevents upstream naming conventions from reaching consumers`
-// +link=component://docs/project.md
+// +link=component://docs/repository.md
 func TagRules() []cg.TagRule {
 	return append(cg.BuiltinTagRules(), cg.TagRule{Name: ReviewDataTag, Pattern: `(?i)(^|/)\.casecodereview(/|$)`})
 }

@@ -22,7 +22,7 @@ uv run --project eval python -m eval.trajectory.analyze_cases --help
 - [数据集效果分析](benchmark/README.md)：AACR 接入、实验运行、阶段匹配与 case 筛选。
 - [轨迹分析](trajectory/README.md)：筛选结果、单次 Session 诊断和轨迹数据集。
 - [人工标签](benchmark/labels.md)：从 PR/MR 回收标注、规范化并关联 Session。
-- [固定语料回放](benchmark/replay.md)：既有 corpus × arms 对照实验。
+- [固定语料回放](benchmark/replay.md)：既有 corpus × arms 对照实验，含 [历史基线与对照设计](benchmark/replay.md#评审流水线的历史基线)。
 - [每周汇总](weekly.md)：标签效果、运行健康和轨迹成本的跨域报告。
 
 ## 数据与事实边界

@@ -19,19 +19,12 @@ import (
 // +link=component://docs/harness.md
 type turnStream struct {
 	output    *ai.AssistantMessageEventStream
-	terminal  ai.AssistantMessageEvent
 	published bool
 }
 
 func (s *turnStream) forward(event ai.AssistantMessageEvent) error {
-	switch event.(type) {
-	case ai.DoneEvent, ai.ErrorEvent:
-		s.terminal = event
-		return nil
-	default:
-		s.published = true
-		return s.output.Push(event)
-	}
+	s.published = true
+	return s.output.Push(event)
 }
 
 func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.TranscriptContext, _ ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
@@ -48,20 +41,20 @@ func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.Transcrip
 		if err == nil {
 			r.response = result.Message
 			r.usage.Add(r.response.Usage)
-			err = s.complete(r.response, r.spec.Model)
+			err = s.complete(result, r.spec.Model)
 		}
 		if err != nil {
 			// PiG serializes errors as assistant messages. Keep the Go cause for
 			// deadline recovery and the final review outcome.
 			r.streamErr = err
-			s.fail(err)
+			s.fail(result.Terminal, err)
 		}
 	})
 	return s.output, nil
 }
 
-func (s *turnStream) fail(err error) {
-	if failure, ok := s.terminal.(ai.ErrorEvent); ok {
+func (s *turnStream) fail(terminal ai.AssistantMessageEvent, err error) {
+	if failure, ok := terminal.(ai.ErrorEvent); ok {
 		_ = s.output.Push(failure)
 		return
 	}
@@ -72,12 +65,13 @@ func (s *turnStream) fail(err error) {
 	_ = s.output.Push(ai.ErrorEvent{Reason: reason, Error: &ai.AssistantMessage{StopReason: reason, ErrorMessage: err.Error(), Timestamp: time.Now().UnixMilli()}})
 }
 
-func (s *turnStream) complete(message chat.Message, model string) error {
+func (s *turnStream) complete(result chat.LLMResponse, model string) error {
+	message := result.Message
 	switch message.StopReason {
 	case chat.StopReasonError, chat.StopReasonAborted, chat.StopReasonSafety:
 		return fmt.Errorf("model stopped without completing the turn: %s", message.StopReason)
 	}
-	done, ok := s.terminal.(ai.DoneEvent)
+	done, ok := result.Terminal.(ai.DoneEvent)
 	if !ok {
 		return s.output.Push(aggregateReply(message, model))
 	}

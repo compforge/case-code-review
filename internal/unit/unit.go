@@ -169,8 +169,11 @@ func symbolName(symbolID string) string {
 // GroupingEvidence explains an accepted relation or a budget boundary between
 // changed fragments. It references the source publication rather than owning facts.
 type GroupingEvidence struct {
-	Before       bool                `json:"before"`
-	Link         language.Connection `json:"link"`
-	FromFragment string              `json:"from_fragment"`
-	ToFragment   string              `json:"to_fragment"`
+	// Aggregate support ranks competing symbol links within one snapshot.
+	DocumentSupport  int                 `json:"document_support,omitempty"`
+	DirectorySupport int                 `json:"directory_support,omitempty"`
+	Before           bool                `json:"before"`
+	Link             language.Connection `json:"link"`
+	FromFragment     string              `json:"from_fragment"`
+	ToFragment       string              `json:"to_fragment"`
 }

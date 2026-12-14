@@ -1,26 +1,28 @@
-# Language：源码分析的接入边界
+# Language：从评审快照到源码证据
 
-## 理念与职责
+评审先固定版本，再查询声明和依赖。`internal/language` 提供源码输入，把 [CodeGraph](https://github.com/compforge/codegraph) 的查询结果适配成 CCR 的源码身份、范围和导航信息。每份快照共享一张只读图，按问题选择观察层次。
 
-CCR 通过独立项目 [CodeGraph](https://github.com/compforge/codegraph) 分析源码：输入 Document，
-构造 symbol graph，outline 从已发布图的节点与关系派生。语法解析、声明抽取、名称绑定、关系与置信度
-由 CodeGraph 持有；CCR 的 Language 层提供输入材料，并把结果适配为评审使用的身份、范围和展示。
+## 同一份快照的三层图
+
+| 层次 | 能回答的问题 | 证据边界 |
+|---|---|---|
+| Symbol | 哪个声明调用、引用、实现或覆写了另一个声明？ | 具体关系及其置信度。需要确认改动是否触及依赖时，回到使用位置 |
+| Document | 哪个文件依赖哪个文件？ | 文件之间的有向 `depends_on` 汇总原始关系，文件内的具体编辑仍需绑定声明 |
+| Directory | 哪个目录依赖另一个目录？ | 跨目录 `depends_on` 表示依赖。`in_directory` 只表示归属 |
+
+例如 `api.go` 里的 `Entry` 调用 `lib/work.go` 里的 `Work`。同一条调用可以同时支持三种查询。
 
 ```text
-review snapshot ─▶ Document ─▶ CodeGraph
-                                  ├─ declarations / imports / semantic dependencies / occurrences
-                                  └─ symbol graph + diagnostics
-                                           ↓
-                             Language 的身份与展示适配
-                                           ↓
-                         Fragment / Unit / Clue / 源码导航
+Symbol       Entry   ── calls ──────▶ Work
+Document     api.go  ── depends_on ─▶ lib/work.go
+Directory    .       ── depends_on ─▶ lib
 ```
 
-`internal/unit/sourcecontext` 消费这些结果，负责上下文相关性排序、寻找最近的契约、限制线索数量。
-形成哪个 Unit、注入哪些材料、Hypothesis 是否成立，分别由评审领域决定。
+Document 和 Directory 的聚合边携带 `SourceRelationIDs`。需要确认具体操作、位置或置信度时，按 ID 回查同一快照的原始关系。
+如果 diff 改的是这两个文件里的其他函数，文件之间的依赖仍然存在，但它没有证明两处编辑相关。
+[Formation](unit-model.md) 决定如何用这些事实组装 Unit。`internal/unit/sourcecontext` 据此查找和排序 Clue。
 
-作者声明的 `spec / case / link / rule / doc` 属于 Project Knowledge。Language 用源码身份和 import
-信息帮助 CCR 找到对应声明，不决定声明表达的业务契约。
+作者声明的 `spec / case / link / rule / doc` 属于 [Project Knowledge](repository.md)。Language 提供声明身份和导入绑定，作者契约解释该身份应当满足的业务条件。
 
 ## 分析流程
 
@@ -42,6 +44,8 @@ RepositoryIndex 在一次 review 中延迟构建并共享。CCR 将同一只读�
 CCR 显式排除 dependency、test_fixture、generated、tooling、cache 和 build_output 标签，
 并用 review 支持的格式选择 Document；`IsSourceMaterial` 只作为格式识别，不承担排除策略。
 
+材料分类与 Diff、Scan 共用 `internal/material.TagRules`。显式 include 可以提升评审目标，分析准入仍按 Language 策略处理。
+
 Git provider 固定比较基线与目标 commit，捕获改动文件的前后内容。工作区以固定基线叠加捕获的改动内容，
 未改文件按需从基线读取；commit/range 模式从固定的目标 commit 读取。graph、源码预加载、读取与搜索工具、
 仓库内契约共用这一输入视图，保留删除、重命名和捕获失败，运行中的编辑不会改变已选输入。全局契约和
@@ -56,7 +60,7 @@ CCR 显式开启 RepoKit 的 `RetryOnBudget`：构图触发节点或关系预算
 
 ### 评审身份与源码范围
 
-源码关联使用 `(snapshot, node_id)`：Fragment 保留定位得到的节点，self、owner、caller/callee 和 usage
+源码关联使用 `(snapshot, node_id)`：CCR 在对应侧将 Fragment 绑定到声明，self、owner、caller/callee 和 usage
 沿同一 publication 的节点与关系读取，文档不经名称查回。`path::qualifiedName` 用于展示、spec 和历史反馈的
 地址匹配；只有目录地址能唯一绑定声明时才关联作者契约。同名声明可以分别保留图事实，缺失节点不能靠名称补猜。Occurrence、Import、Export
 是源码项，不能转换为声明 join key。owner 沿 contains 优先、encloses 补充查找，支持跨文件 Go
@@ -131,7 +135,7 @@ Go 版本；它不证明部署环境使用同一版本。缺少锁定版本、ch
 - 有歧义的扩展名沿用 CodeGraph 的语言选择。外部依赖未提供源码时，不承诺解析其真实包名或关系。
 - 普通文档摘要属于评审展示；依赖材料发现和外部 contract catalog 查找由 CCR 负责。
 
-新增源码能力应补在 CodeGraph；CCR 只增加所需的输入上下文、展示或消费策略，并以集成测试验证边界。
+单份源码即可确定的语法事实归 gotreesitter。跨声明绑定、图关系和置信度归 CodeGraph。CCR 补充评审需要的输入、展示与消费策略，并通过集成测试验证快照、身份和缺口。
 
 ## References
 
@@ -139,9 +143,3 @@ Go 版本；它不证明部署环境使用同一版本。缺少锁定版本、ch
 - [`AGENTS.md`](../AGENTS.md) — Language 的全局职责
 - [`unit-model.md`](unit-model.md) — 源码关系如何参与 Unit 与 Clue
 - [`harness.md`](harness.md) — 只读源码工具与执行边界
-
-材料分类统一使用 `internal/material.TagRules`，与 Diff/Scan 保持一致；分析准入由 Language 单独配置。
-测试源码可参与关系分析，repo-map 的定义排名仍可按 FileRole 选择生产代码。
-依赖、生成产物、fixture、构建产物、缓存、工具材料、minified 和 CCR review_data 默认不进入仓库图。
-显式评审 include 不修改该分析策略。输入缺口、格式不支持与预算诊断继续经 RepositoryIndex 的报告传播，
-缺少图关系不代表不存在关系；所有读取维持固定 snapshot 契约。

@@ -9,20 +9,15 @@ import (
 )
 
 // +case:id=canceled_completion_terminal,desc=`completion returns after its deadline`,expect=`the loop receives the original error and partial response rather than an empty stream`
-func TestCompletionStreamRetainsCanceledTerminal(t *testing.T) {
+func TestCallRetainsCanceledResponse(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock("partial")}, Usage: &chat.Usage{Output: 3}, StopReason: chat.StopReasonLength}}
-	events, err := CompletionStream(ctx, func() (*chat.LLMResponse, error) { return response, context.DeadlineExceeded })
-	if err != nil {
-		t.Fatal(err)
-	}
-	event, ok := <-events
-	if !ok || event.Type != chat.StreamEventError || !errors.Is(event.Err, context.DeadlineExceeded) || event.Message.TextContent() != "partial" || event.Message.Usage.Output != 3 || event.StopReason != chat.StopReasonLength {
-		t.Fatalf("terminal event lost: %+v", event)
-	}
-	if _, ok := <-events; ok {
-		t.Fatal("more than one terminal event")
+	got, err := Call(ctx, budgetTestClient(func(context.Context, chat.LLMRequest) (*chat.LLMResponse, error) {
+		return response, context.DeadlineExceeded
+	}), chat.LLMRequest{})
+	if !errors.Is(err, context.DeadlineExceeded) || got == nil || got.Message.TextContent() != "partial" || got.Message.Usage.Output != 3 || got.Message.StopReason != chat.StopReasonLength {
+		t.Fatalf("partial response lost: %+v, err=%v", got, err)
 	}
 }
 
@@ -36,13 +31,13 @@ func TestBudgetChargesEachReportedAttemptOnce(t *testing.T) {
 	}), 15, nil)
 	observed := 0
 	ctx := ObserveAttempts(t.Context(), func(context.Context, chat.ModelAttempt, error) { observed++ })
-	if _, err := client.Generate(ctx, nil, nil); err != nil {
+	if _, err := client.Generate(ctx, chat.LLMRequest{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if client.Used() != 15 || observed != 2 {
 		t.Fatalf("used=%d observed=%d", client.Used(), observed)
 	}
-	if _, err := client.Generate(ctx, nil, nil); !errors.Is(err, ErrTokenBudget) {
+	if _, err := client.Generate(ctx, chat.LLMRequest{}, nil); !errors.Is(err, ErrTokenBudget) {
 		t.Fatalf("budget error=%v", err)
 	}
 }
@@ -52,7 +47,7 @@ func TestBudgetDoesNotInventMissingAttemptUsage(t *testing.T) {
 		reportAttempt(ctx, chat.ModelAttempt{Index: 1}, context.DeadlineExceeded)
 		return nil, context.DeadlineExceeded
 	}), 20, nil)
-	_, err := client.Generate(t.Context(), nil, nil)
+	_, err := client.Generate(t.Context(), chat.LLMRequest{}, nil)
 	if !errors.Is(err, context.DeadlineExceeded) || client.Used() != 0 {
 		t.Fatalf("used=%d error=%v", client.Used(), err)
 	}

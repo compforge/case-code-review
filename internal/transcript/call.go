@@ -15,14 +15,6 @@ const (
 	ExecutionKindCompact ExecutionKind = "compact"
 )
 
-type StreamEventType string
-
-const (
-	StreamEventTextDelta StreamEventType = "text_delta"
-	StreamEventDone      StreamEventType = "done"
-	StreamEventError     StreamEventType = "error"
-)
-
 type LLMRequest struct {
 	Messages []Message   `json:"messages"`
 	Tools    []ToolSpec  `json:"tools,omitempty"`
@@ -45,22 +37,20 @@ type ResponseFormat struct {
 	Type string `json:"type"`
 }
 
+// ModelProgress receives PiG's non-terminal events synchronously. A nil
+// receiver still drains the provider and accounts for the entire response.
+type ModelProgress func(ai.AssistantMessageEvent) error
+
+// ChatModel returns one outcome, including any partial response on error.
+// Implementations must finish progress and attempt reporting before returning.
 type ChatModel interface {
-	Generate(ctx context.Context, messages []Message, tools []ToolSpec, opts ...CallOption) (*LLMResponse, error)
-	GenerateStream(ctx context.Context, messages []Message, tools []ToolSpec, opts ...CallOption) (<-chan StreamEvent, error)
-	SupportsTools() bool
+	Generate(ctx context.Context, request LLMRequest, progress ModelProgress) (*LLMResponse, error)
 }
 
-type StreamEvent struct {
-	// Native stays on the live stream. Recording uses the typed Message.
-	Native ai.AssistantMessageEvent `json:"-"`
-	Type   StreamEventType
-
-	Delta   string
+type LLMResponse struct {
 	Message Message
-
-	StopReason StopReason
-	Err        error
+	// Only live agent calls need the provider's terminal event.
+	Terminal ai.AssistantMessageEvent `json:"-"`
 }
 
 type ModelAttempt struct {
@@ -86,11 +76,7 @@ type ModelExecution struct {
 	Execution
 	Request LLMRequest
 	// Only the conversation publishes into the running agent.
-	OnStream func(ai.AssistantMessageEvent) error `json:"-"`
-}
-
-type ModelResult struct {
-	Message Message
+	OnProgress ModelProgress `json:"-"`
 }
 
 type ModelExecutorConfig struct {

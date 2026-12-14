@@ -24,12 +24,8 @@ import (
 
 type timedReviewClient func(context.Context, chat.LLMRequest) (*chat.LLMResponse, error)
 
-func (f timedReviewClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(
-		opts)
-	req := chat.LLMRequest{Messages: messages, Tools: tools, Config: &config}
-
-	return f(ctx, req)
+func (f timedReviewClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
+	return f(ctx, request)
 }
 
 func waitReview(ctx context.Context, delay time.Duration) error {
@@ -307,6 +303,18 @@ func TestReview1SlotReleasedWhileReview2StillRuns(t *testing.T) {
 		if err != nil || len(findings) != 1 {
 			t.Fatalf("%v %v", findings, err)
 		}
+		history.Flush()
+		path, err := history.TranscriptPath()
+		if err != nil {
+			t.Fatal(err)
+		}
+		journal, err := recording.ReadJournal(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if jobs := journal.Jobs(); len(jobs) != 2 || jobs[0].ID == jobs[1].ID {
+			t.Fatalf("expected one job for each dispatched Unit, got %v", jobs)
+		}
 	})
 }
 
@@ -490,9 +498,4 @@ func TestReview1ExplorationTimeoutCompletesWithoutWarning(t *testing.T) {
 			t.Fatalf("recovered Unit lost recording: %v", gaps)
 		}
 	})
-}
-
-func (f timedReviewClient) SupportsTools() bool { return true }
-func (f timedReviewClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
 }

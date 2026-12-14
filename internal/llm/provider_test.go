@@ -153,7 +153,7 @@ func TestPiGOpenAIStreamArgumentsAndUsage(t *testing.T) {
 func TestPiGRequiresExplicitEndpoint(t *testing.T) {
 	for _, protocol := range []string{"anthropic", "openai"} {
 		model := NewModel(ResolvedEndpoint{Protocol: protocol, Model: "test"})
-		if model.SupportsTools() {
+		if _, err := Call(t.Context(), model, chat.LLMRequest{}); err == nil {
 			t.Fatalf("%s defaulted to an unconfigured endpoint", protocol)
 		}
 	}

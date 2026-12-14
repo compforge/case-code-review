@@ -37,7 +37,7 @@ func TestRoutingOwnsModelIdentityAndTimeout(t *testing.T) {
 		{URL: first.URL, Model: "slow-model", Alias: "primary"},
 		{URL: second.URL, Model: "backup-model", Alias: "backup"},
 	}, RoutingOptions{CallTimeout: time.Second, AttemptTimeout: 20 * time.Millisecond})
-	config := chat.ResolveCallConfig([]chat.CallOption{chat.WithThinking(chat.ThinkingMedium), chat.WithCallPromptCacheKey("conversation"), chat.WithMaxTokens(456)})
+	config := chat.CallConfig{ThinkingLevel: chat.ThinkingMedium, PromptCacheKey: "conversation", MaxTokens: 456}
 	var facts []chat.ModelAttempt
 	ctx := ObserveAttempts(t.Context(), func(_ context.Context, fact chat.ModelAttempt, _ error) { facts = append(facts, fact) })
 	response, err := Call(ctx, client, chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("review")}, Config: &config})

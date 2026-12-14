@@ -326,10 +326,10 @@ type unitScriptedClient struct {
 	requests  [][]chat.Message
 }
 
-func (c *unitScriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (c *unitScriptedClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.requests = append(c.requests, messages)
+	c.requests = append(c.requests, request.Messages)
 	if len(c.responses) == 0 {
 		return nil, fmt.Errorf("unexpected model request after scripted responses were exhausted")
 	}
@@ -383,9 +383,4 @@ func recordedRequests(t *testing.T, review *recording.Review) []map[string]any {
 		}
 	}
 	return records
-}
-
-func (c *unitScriptedClient) SupportsTools() bool { return true }
-func (c *unitScriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }
