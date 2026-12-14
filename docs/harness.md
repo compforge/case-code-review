@@ -1,20 +1,9 @@
 # Harness：有界、可观测的 Agent 执行层
 
-## 1. 理念 / 概念
+## Execution、Run 与 Agent Loop
 
-Harness 只解决一件事：**让一次 agent execution 在明确输入、能力、预算和完成契约下可靠运行**。
-它不理解 Unit、Hypothesis 或 Finding，也不决定某条结论是否值得发布。
-
-```text
-ExecutionSpec ──▶ Execution.Run ──▶ ExecutionResult
-                      │
-                      ├─ ContextManager
-                      ├─ Tool / Hook adapters
-                      ├─ Recorder
-                      └─ PiG Agent
-                              │
-                              └─ events + session JSONL
-```
+Runner 用 `ExecutionSpec` 定义输入、工具、hook、预算和完成条件。Harness 创建一次 Execution，
+驱动 PiG 的 Agent Loop，向调用方返回一个终态。一次 Execution 可以跨多个 Run，每个 Run 使用独立的 PiG `agent.Agent`。
 
 | 对象 | 责任 |
 |---|---|
@@ -27,26 +16,10 @@ ExecutionSpec ──▶ Execution.Run ──▶ ExecutionResult
 | `LoopSession` | 持有跨 Execution 的对话状态和 CCR v2 Session，由调用方控制生命周期 |
 | `Session` | 以稳定 JSONL 持久化实际发生的执行事实 |
 
-调用方可以用 `biz_id` 给整次 CCR 执行附加不透明业务身份。Harness 只在 `session_start` 持久化，
-Viewer 只展示；它不解释格式、不改变评审行为，也不进入模型 prompt。需求内容仍通过 `background` 提供。
-
 Runner 可以用 Harness 执行 Unit Review 或 Hypothesis Review；Harness 不反向 import Runner、Unit、
 Assessment 等评审领域对象。领域语义通过消息、工具、hook 和 event 适配进入。
 
-Lane、Assessment 和试验性的 Review Team 由 Runner 的评审扩展接入这些机制。消息顺序由 PiG Agent 管理，CCR 通过
-`AgentMessage` 保留评审材料和模型回放数据。
-
-## 2. 流程
-
-### 2.1 启动 Execution
-
-调用方组装 `ExecutionSpec`，其中 `Messages` 是领域消息而不是提前摊平的 provider 文本；它同时明确
-本次执行允许看到和做到什么，再通过稳定边界启动：
-
-```go
-execution, err := harness.NewExecution(spec)
-result, err := execution.Run(ctx)
-```
+## PiG 与 CCR 的分工
 
 `Execution` 在构造时接管输入快照并绑定模型、PiG 工具和上下文策略。它是单次使用的
 运行实体；一次 Execution 的 Recorder、ContextManager、完成状态和其它运行事实不能被另一个 scope
@@ -57,28 +30,24 @@ result, err := execution.Run(ctx)
 Review 2 Lane 持有 LoopSession，Worker 每次执行一个 Hypothesis 后释放调度容量。LoopSession 无需常驻
 Agent 或执行协程。每个新 Hypothesis 通过 PiG `Agent.PromptMessages` 开始新运行，重置轮次与错误计数。同一任务因探索期限到达而收卷时，Harness 把已接受的消息、材料和剩余轮次交给新的 Run。
 
-### 2.2 每轮模型与工具循环
+PiG 负责消息轮次、工具调度和事件分发。CCR 在 [Run](../internal/harness/pig_run.go) 和
+[模型流](../internal/harness/pig_stream.go) 的以下位置接入评审策略。
 
-每轮按以下顺序推进：
+| PiG 接口 | CCR 的处理 |
+|---|---|
+| `InitialState`、`PromptMessages` | 恢复之前已提交的消息，追加本次任务的输入。 |
+| `PrepareRequest` | 检查剩余预算，注入阶段提示。压缩成功后调用 `SetMessages` 替换历史，保留工具声明。 |
+| `StreamFn` | 立即返回事件流，转发选中端点的增量。用量记录和参数规范化完成后再转发终态。 |
+| `BeforeToolCallHooks` | 检查原始工具参数是否完整，阻止截断参数被 JSON 修复后执行。 |
+| `FinishTurn` | 等待整批工具结果返回，核对调用与回执的配对。只要有已接受的终态提交，就结束循环。 |
+| `OnMessagePersist`、`AfterEvent` | 记录实际进入对话的消息和执行事件。通过 `Steer` 排队的提醒只有在被消费后才进入历史。 |
 
-1. ContextManager 根据当前状态生成模型可见消息；
-2. recorder 记录实际发送给模型的 request；
-3. model adapter 调用模型并记录原始 response、usage 和 stop reason；
-4. tool call 经 Registry 找到 provider，经 hook 校验和执行；
-5. tool result 进入 transcript，同时发出稳定事件；
-6. completion contract 判断是否结束、强制收敛或继续下一轮。
+下一次 Lane 执行按 PiG 的消息顺序恢复已接受的回合，保留 assistant 消息关联的原始响应和回执。
+失败产生的临时错误消息只用于诊断。
 
-预算耗尽、deadline、模型错误和缺少终态动作必须形成不同 completion 状态。调用方需要知道“没有
-finding”究竟是审完了，还是执行没完成。
+## 消息与上下文
 
-### 2.3 返回结果
-
-Execution 结束后返回结构化 ExecutionResult，不直接生成 ReviewResult。Runner 将其解释成 Hypothesis、
-Assessment 或 warning；任何领域后处理都发生在 Harness 外。
-
-## 3. 关键设计
-
-### 3.1 Typed message 是内部语义，wire message 是边界投影
+### 从材料到模型请求
 
 领域消息实现 `transcript.AgentMessage`，保留文件、来源、范围、优先级和可重取性等语义。
 `AgentMessage` 是 Harness 唯一的消息生命周期契约：普通 prompt 使用 `transcript.Message`；
@@ -152,7 +121,7 @@ Harness 通过 `MaterialMessage` 接口登记和投影材料，不依赖 Unit �
 完全相同的 before/after 正文可以复用一次展开，版本归属仍在消息上分别表达。文档可独立压缩为来源引用；
 早先正文被压缩或移除后，后续请求重新展开仍保留的完整文档消息。
 
-### 3.2 上下文生命周期统一在 ContextManager
+### 上下文投影与压缩
 
 上下文不是只增不减的聊天数组。Harness 统一处理：
 
@@ -180,7 +149,78 @@ ZoneCompactor 在生成候选前校验工具配对，Harness 负责提交。摘�
 可校准此前的输入，但本轮 assistant 输出与后续工具结果仍需计入下一次请求。去重或压缩改写消息后，
 旧 input usage 不再对应当前 prompt，直到下一次真实响应前使用估算；原始 usage 留在执行记录中用于成本统计。
 
-### 3.3 预算是机制，完成策略属于调用方
+每次请求超过预压缩阈值时，Harness 同步等待一次压缩。若摘要失败，只有原始请求仍能放入窗口时才继续。
+若 provider 报告上下文溢出，只有在还未发布增量且压缩确实缩短了历史时，才重试一次。
+摘要调用通过 `CompactInput.ModelExecutor` 执行，摘要的流式进度留在该调用内。
+
+## 工具与 Hook
+
+工具定义、参数解析、provider 调用和通用 telemetry 位于 Harness。某个工具是否在一个阶段可见、
+调用后产生何种领域 artifact，由 Runner 的 execution spec / hook 决定。
+
+这允许同一个 `read_files` 被多个流程复用，也允许 Review 2 只暴露只读证据工具而不暴露发布 Finding
+的能力。Runner 适配可以依赖 Harness，Harness 不依赖 Runner。
+
+模型可见的 tool argument 是行动语言，不是面向确定性调用方的通用 API。Harness 可以持续增加解析、
+投影、预算、降级和观测能力，但只有同时满足以下条件的选择才进入 tool schema：它表达模型要完成的
+最小行动意图；模型从当前上下文拥有充分信息；不同取值代表真实语义差异；Provider 又无法安全、
+确定性地选择默认值。输出行数、展开策略、候选上限、预算和 timeout 等执行参数由 Provider、Config
+或 gate 持有，不能为了暴露能力而转嫁成模型每次调用的生成负担。观测需要的标签优先从实际请求、
+结果和 Session event 推导，不要求模型替 telemetry 填字段。
+
+因此能力面与模型决策面独立演进：能力可以丰富，模型参数应保持最小。实验 gate 应尽量只改变
+Provider 执行策略，使开关两臂共享相同 prompt 和 tool schema，避免把模型是否会选择新参数混入
+能力效果。
+
+### 批量读取与搜索
+
+`read_files` 使用 `reads[]`，`search_code` 使用 `searches[]`，单个目标也走同一数组形状：
+
+- 已经确定且互不依赖的目标放进同一调用，由 provider 并行执行并按请求顺序返回；
+- 单个成员失败不影响同批其它成员；批量整体受共享输出预算约束；
+- Harness 保留一个 tool call / result 配对，同时把成员恢复为 typed message，供 compaction、覆盖判断和
+  trajectory eval 分别统计；
+- 只有前一个结果决定后一个读取或 query 时才串行调用。批量能力不是“看到 import 就全搜”，仍由
+  当前 lead 决定哪些目标值得补证。
+
+`search_code.searches[]` 的 `syntax` 默认为 `literal`；只有正则查询显式声明 `regexp`。相比布尔开关，
+它既保持普通标识符搜索简洁，也让轨迹能直接解释模型何时主动选择了正则检索。若先前 outline 已给出
+声明的 `Lstart-Lend`，则直接按该精确范围调用 `read_files`，不再重复搜索声明。
+
+源码如何随命中返回由 Provider 决定，不要求模型猜测行数或选择展开方式。每个 query 平分批次 400 行
+预算；不超过 8 个命中时自动合并并返回每个命中附近 4 行。默认关闭的实验 gate
+`search_symbol_context` 开启后，Provider 再用 Language 的 symbol/span 事实尝试结构化投影：只有全部
+命中落入同一个且不超过 100 行的 symbol 才用完整 body 替代附近窗口；多候选、部分解析或超限返回
+至多 8 个 symbol anchor，并保留附近窗口 fallback。两种 source 共用同一预算，避免一次多 query
+调用隐式放大上下文。已展开源码在仍完整可见时参与
+`read_files` 覆盖判断，压缩成 search 摘要后则不再冒充可见源码。
+实验运行通过 `--feature search_symbol_context=on` 开启；开关两臂共享完全相同的 tool schema 和
+prompt，只由 Provider 是否注入 symbol source 不同。resolved feature map 与每次自动投影的 outcome
+共同进入 Session，供同版本 corpus 做 gate-only 对照。
+
+同一文件的不同范围可以分别读取，只有仍可见的源码才能证明范围已覆盖。
+搜索无命中只描述查询结果，还要检查实际搜索范围。
+
+R1 的 `codemode` 使用 PiG QuickJS 沙箱。Executor 复用编译产物，每个脚本只获得当前快照授权的读取工具。子调用单独计入观测，只有脚本返回值进入会话。脚本最多调用 64 次，运行期限为 30 秒，结果超过 32 KiB 时返回截断预览。
+
+## 模型调用与路由
+
+CCR 选择阶段模型和推理档位，控制评审预算并记录调用。[路由器](../internal/llm) 负责端点切换。
+PiG AI 处理 OpenAI 兼容的 Chat Completions 和 Anthropic Messages 流。Anthropic 网关需要发送带名称的 SSE 事件。
+即使服务端返回模型别名，只有端点和请求的模型都一致时，适配器才会重放签名。
+
+主循环、Plan、重定位和摘要共用 [transcript](../internal/transcript) 的 `ChatModel.Generate(ctx, request, progress)`。
+`ModelExecutor.Call` 通过中间件处理录制、输出预算和无损的参数修正。主循环通过可选回调同步接收 PiG 的非终态事件。
+模型报告各次尝试后返回一次响应和错误。`LLMResponse.Terminal` 只供当前轮使用，不参与序列化。
+失败时保留已有的响应片段与用量供诊断，部分响应中的工具调用不会执行。
+
+一次路由调用共享 `routing.call_timeout_sec`，默认 180 秒。`routing.attempt_timeout_sec` 限制单个端点，
+省略时按池大小平分调用预算。池内关闭 provider 自行重试。认证、参数校验、上下文溢出和其它不可重试错误都停止切换。
+路由器暂存开场事件，直到首个增量或成功结束。发布增量后固定端点，禁止切换或压缩重试，以免拼接两次响应。
+
+默认在最后一条系统消息上设置缓存断点，显式配置优先。缓存是否命中以 provider 报告的用量为准。
+
+## 预算与完成契约
 
 Harness 提供 token、tool round、deadline 等预算机制，并通过 PiG `PrepareRequest` 在模型调用前处理
 增量上下文与 wrap-up。调用方可指定独立的探索截止时间，到点关闭新调查调用而不取消执行 context；
@@ -208,31 +248,23 @@ partial/incomplete，不把空输出包装成成功；此前已被领域层接�
 默认 review 上下文为 200000 token，scan 为 58888，输出上限均为 16384；CLI 的
 `--max-completion-tokens` 可覆盖输出上限。未声明输出字段的自定义模板沿用其原 `MAX_TOKENS`。
 
-CCR 使用 PiG 的 `agent.Agent`。PiG 管理当前 Run 的消息，宿主控制评审材料的保留策略，`coding.Session` 的
-`OnSessionBeforeCompact` 钩子只在使用该 Session 时生效。CCR 沿用 PiG 的同步时序，
-在发送请求前等待 ZoneCompactor 完成，再根据替换后的历史和工具声明重新估算输入。
-达到阈值后每次请求只尝试一次预压缩。摘要失败或没有可替换内容时，若原请求仍在窗口内，
-保留原文继续评审。达到硬上限时禁止发送超预算请求。Provider 报告 overflow 时，
-只有缩减历史成功才重试一次。无法缩减受保护材料时以 truncated 结束。
+整轮累计 token 预算限制成本，单次上下文窗口限制容量。Review 和 Scan 各自的所有模型入口共享本轮预算，
+包括 Plan、主循环、Review 2、压缩、重定位和汇总。路由中的每次尝试按已报告的用量扣一次，失败尝试也计入。
+仅在没有尝试记录时使用最终响应的用量。按 `input + cache_write + output` 计算，缓存读取已包含在输入中，
+推理已包含在输出中。没有分项时使用已报告的总量，未报告的用量保持未知。
 
-模型返回的 reasoning 与可见正文分别保存。后续 assistant 工具调用消息保留 provider 的 reasoning
-字段，避免工具结果回传后丢失协议要求的思考内容；Session 按实际返回值记录这两部分。
-
-整轮累计 token 预算与单次上下文窗口分别控制成本和容量。Review / Scan 的所有模型入口共享同一份
-累计预算，包括 Plan、主循环、Review 2、压缩、重定位和汇总等辅助调用。每次调用返回后按 provider
-报告的 input + output usage 累计，达到预算后拒绝新调用；派发器在获得并发槽位后再检查预算，避免
-等待期间沿用旧额度。Scan 同时保留启动新文件前的成本预估。
+达到预算后拒绝新调用。派发器获得并发槽位后再次检查预算，Scan 在启动新文件前还会预估成本。
 
 收卷估算复用上下文估算器：以最近报告的输入 usage 加后续消息估计输入，已提交的 Compact 会更新
 基线；输出参考近期调用并保留最低余量，收卷同时计入上下文输入和输出。判断在 PrepareRequest，
 本轮压缩、未来工具输出和其它并发执行的消耗仍可能改变余额。Session 的 `wrap_up` artifact 记录
 触发原因、轮次、剩余时间、剩余 token 及两部分估算，便于验证收卷是否及时。
 
-这是软预算：已放行的并发请求及其 provider 内部重试可以完成，未报告的 usage 无法精确计费。
+这是软预算：已放行的并发请求可以完成，未报告的 usage 无法精确计费。
 预算耗尽不额外购买收卷轮次；未完成的 Execution 以带原因的 truncated 结束，已接受的结果保留，
 尚未派发的 Review Unit 记为 skipped_policy。局部预算拒绝不计为 provider 失败。
 
-#### 模型截断与推理控制
+### 模型截断与推理控制
 
 Harness 使用 CCR 的 `EndReasonLength`：当 length 恢复禁用或耗尽时，Execution 输出
 `truncated` / `length`，保留部分响应和已报告用量，不归类为正常完成或网络错误。
@@ -255,140 +287,15 @@ Harness 使用 CCR 的 `EndReasonLength`：当 length 恢复禁用或耗尽时�
 不另计总 token 或费用；0 也可能表示供应商未报告。CCR Session 保留调用意图、截断恢复决定、
 stop reason 和 reasoning 用量，CCR 的成本投影继续保留这个分项。调用意图不等于服务端实际生效档位。
 
-### 3.4 Tool 与 Hook 是执行能力，不是领域所有权
+## 终态与记录
 
-工具定义、参数解析、provider 调用和通用 telemetry 位于 Harness。某个工具是否在一个阶段可见、
-调用后产生何种领域 artifact，由 Runner 的 execution spec / hook 决定。
+Execution 结束后返回结构化 ExecutionResult，不直接生成 ReviewResult。Runner 将其解释成 Hypothesis、
+Assessment 或 warning；任何领域后处理都发生在 Harness 外。
 
-这允许同一个 `read_files` 被多个流程复用，也允许 Review 2 只暴露只读证据工具而不暴露发布 Finding
-的能力。Runner 适配可以依赖 Harness，Harness 不依赖 Runner。
+执行退出前等待模型流结束，保留取消、错误和已接受结果的记录。每个 Run 的模型请求和工具事件如何归入 Unit，
+见 [Agent 与 Job 的关系](observability.md#agent-与-job-的关系)。
 
-模型可见的 tool argument 是行动语言，不是面向确定性调用方的通用 API。Harness 可以持续增加解析、
-投影、预算、降级和观测能力，但只有同时满足以下条件的选择才进入 tool schema：它表达模型要完成的
-最小行动意图；模型从当前上下文拥有充分信息；不同取值代表真实语义差异；Provider 又无法安全、
-确定性地选择默认值。输出行数、展开策略、候选上限、预算和 timeout 等执行参数由 Provider、Config
-或 gate 持有，不能为了暴露能力而转嫁成模型每次调用的生成负担。观测需要的标签优先从实际请求、
-结果和 Session event 推导，不要求模型替 telemetry 填字段。
-
-因此能力面与模型决策面独立演进：能力可以丰富，模型参数应保持最小。实验 gate 应尽量只改变
-Provider 执行策略，使开关两臂共享相同 prompt 和 tool schema，避免把模型是否会选择新参数混入
-能力效果。
-
-### 3.5 PiG 执行循环与 CCR 会话
-
-从 v2.0.0 开始，构建要求 Go 1.27。Review 1、Review 2 和 scan 共用 PiG 的 `agent.Agent`，没有运行时选择开关。每个 Run 绑定独立的工具和回调。PiG 管理轮次、参数校验、顺序执行和工具事件。CCR 保留评审领域状态。
-
-- `InitialState` 恢复 Lane 已提交的消息，`PromptMessages` 接收新增输入。续答和交卷提醒通过 `Steer` 排队，只有实际进入下一轮的提示才由 `OnMessagePersist` 记录。
-- `FinishTurn` 在工具结果配对后，将原始响应和回执关联到对应的 PiG assistant 消息。重建上下文时沿 Agent 的消息顺序取出已接受的回合。模型失败产生的临时错误消息不进入下一次 Lane 执行。
-- `PrepareRequest` 处理阶段提示和剩余预算。压缩成功后通过 `SetMessages` 更新历史，保留工具声明并释放被替换回合的关联。
-- `StreamFn` 从 PiG 取工具声明，复用现有 ChatModel、路由和请求记录。它立即返回开放的事件流。首个增量到达后，Agent 就能收到选中端点的思考、文本和工具参数事件。此后禁止切换端点或压缩重试，以免拼接两次响应。CCR 完成用量记录和参数规范化后再转发终态，保留 PiG 的模型身份与签名。原始参数不完整时，工具钩子会阻止执行。
-- `FinishTurn` 在整批结果返回后校验调用配对并决定是否继续。只要批内有已接受的终态提交，就不再发起下一次模型请求。校验失败的调用以错误回执返回模型。
-- R1 的 `codemode` 使用 PiG QuickJS 沙箱。Executor 复用编译产物，每个脚本只获得当前快照授权的读取工具。子调用单独计入观测，只有脚本返回值进入会话。脚本最多调用 64 次，运行期限为 30 秒，结果超过 32 KiB 时返回截断预览。
-
-CCR 的 `internal/transcript` 保存评审消息、模型调用与上下文投影，`internal/session` 负责本地录制。CCR 的 Runner 可直接组装
-`[]transcript.AgentMessage`，其中普通 prompt 使用 `transcript.Message`，文件、diff、search 等由 CCR
-domain message 实现同一接口。Harness 把 tool、hook 和事件收敛为稳定 ExecutionResult。
-
-运行时消息协议可以出现在 Runner 的 execution assembly，但不进入 Unit/Finding 等持久领域
-模型，也不要求 Session Viewer 理解具体 domain message。
-
-### Model routing ownership
-
-CCR keeps stage model selection, effort, review budgets and recording. The model router in `internal/llm` handles endpoint failover. PiG AI handles OpenAI-compatible Chat Completions and Anthropic Messages streams.
-Anthropic gateways must send named SSE events. PiG reads the event name before decoding its data.
-The adapter replays signatures only for the same endpoint and requested model, even when the server
-returns an alias. It retains raw tool argument deltas so a truncated call cannot silently become
-an executable tool call through JSON repair.
-
-A routed pool has one `routing.call_timeout_sec` budget (default 180 seconds).
-`routing.attempt_timeout_sec` optionally bounds each endpoint; when omitted the
-call budget is divided by the pool size so a stalled primary leaves fallback time.
-Provider retries are disabled inside the pool. Authentication/validation/context
-overflow and non-retryable failures stop failover. `finish_reason=length` remains
-an explicit truncated response, and CCR's existing continuation/wrap-up policy
-handles it. Endpoint attempts report safe labels, timing, timeout scope and
-failover decisions; these facts do not prove production latency improvements.
-
-CCR uses `ModelExecutor.Call` for Loop, summary and auxiliary calls.
-`ChatModel.Generate` takes the complete request and an optional progress callback.
-A Loop receives PiG updates synchronously through the callback. The model returns
-one response and error after reporting all attempts. The native terminal event
-stays with the live turn and is excluded from serialization. Failed calls can
-return partial content and usage together with their error.
-Harness recording, output budgets and lossless tool argument
-repair run as model middleware. `CompactInput.ModelExecutor` and staged
-artifacts pass through ContextManager and zone compaction explicitly. Summary
-progress never becomes a conversation message. The final system message gets a
-cache breakpoint unless explicitly configured; the provider decides whether caching is
-supported. No cache-hit claim is inferred from prompt layout alone.
-
-All CCR model callers use CCR `ChatModel`, `LLMRequest`, `LLMResponse` and
-`Message` directly, including planning, relocation and context compression.
-Domain `AgentMessage.ToMessage()` is the sole projection into model messages;
-the provider adapter translates the projected blocks for PiG AI.
-The Harness only repairs lossless tool argument drift, retaining native reasoning,
-stop reason, usage, metadata and opaque provider state.
-
-Auxiliary calls record the executor's native events in a local CCR Session,
-including the redacted request snapshot. Failed responses remain diagnostic
-`PartialMessage` evidence with reported usage; query, cost and Viewer surfaces
-retain it as an error, without executing or committing its tool calls. Router attempt facts are recorded there as well; loop executions use
-the same journal. The review budget charges each reported attempt
-once, including usage on failed attempts, with the final response as a fallback
-for models without attempt facts. Cache reads and reasoning are already included
-in input and output; cache writes are added once. Missing usage stays unknown.
-
-## 4. 可观测性：Session JSONL 与 HTML Viewer
-
-一次昂贵或异常的 review 必须能回答三类问题：整体花费在哪里、每个 loop 如何演进、最终决策为何
-产生。仅打印终端摘要不够，Harness 因而把实际执行持续写入 Session JSONL。
-
-### 4.1 Framework Session 与业务 Operation
-
-一个独立 loop 使用一个 CCR v2 Session；同一 Lane 的连续 Execution 复用 Session，每次 loop
-调用使用新的 Run。Session 记录模型请求/响应、工具请求/结果、消息提交和上下文变化，其 envelope
-不包含 CCR 的业务 scope。CCR 领域消息只通过 codec 扩展内容表示，原始证据和压缩视图都保留。
-Harness 在每次 Execution 的终态边界保存一次 CCR checkpoint；内存状态直接用于后续任务，文件中的
-checkpoint 可由 CCR 加载。checkpoint 不包含模型、工具闭包或业务完成条件，也不按 turn 或定时追加。
-局部状态持久化不提供恢复中断的整个 Review 的能力。
-
-Review 持有业务 Operation journal，覆盖构图、Unit/Lane 排队、Review 1/2、Trial 和非 loop 动作。
-Execution Operation 保存业务 outcome；模型与工具 Operation 通过 CCR `Session.Ref` 的四元组关联正文。
-Harness 只将原生事件的源头时间投影为阶段，不重复存储 prompt/response/tool body。
-Operation 状态同步追加到 Review JSONL，与业务产物共用存储；不再持有 Timeline Manager 或独立 `.timeline` 文件。
-
-`internal/recording.Review` 只保留配置、业务 artifacts/findings、scope 计数与录制生命周期。
-查询时按 ID 连接 Operation 和局部 Session，提供 Viewer、stats、export、eval 需要的内容视图。
-同名 tool call 在不同 Session/Run 内互不冲突，缺失记录保持 incomplete，不补造成功或零成本。
-一个 Unit 的业务过程投影为 `agent-ledger/observation.JobView`；持续式 Lane Session 只贡献属于该 Unit 的调用。
-详见 [Review Operation journal](observability.md#review-operation-journal)。
-
-### 4.2 HTML Viewer 是诊断投影
-
-Viewer 从 Review 列表进入 Global / Job / Session 工作区，默认 Global，汇总当前 Review 的完成状态、
-Unit 分布、Token/cache 与耗时。Job 展示 Unit 的 R1 Hypothesis、R2 Assessment 和 Trial / Finding；
-Session 保留完整的原生 agent loop，整个连续 R2 Lane 共用一个 Session，多次 Execution 在其中分段。
-点击 Session 中的 model call 直接打开对应 Prompt View，展示实际接收的消息和 tools，按需比较前一个请求；它在 Job / Session
-内打开，不占顶层入口。这些视图只渲染事实，不改变运行或持久化模型。
-
-调用正文按完整 Session reference 与 native node ID 关联并按需读取；原始 JSON 默认折叠。
-Operation 保留业务动作与关联，Timeline、Stage 弹框及仅覆盖单次 Execution 的 Agent 页已移除。
-缺少记录或 usage 明确显示未知，批量工具子项错误与外层完成分开展示，0 Finding 不代表完整评审。
-页面行为与查询边界见 [Viewer 工作区](observability.md#2-viewerreview-工作区与三种-view)。
-
-### 4.3 展示层不反向定义协议
-
-JSONL schema 是执行与诊断之间的稳定协议；HTML 只是其中一种投影。新增图表或页面不应迫使 recorder
-依赖模板结构，Viewer 也不应回写 session 或修改 Trial 结果。若需要新的诊断能力，先定义稳定事件或
-artifact，再让 CLI、eval 和 HTML 分别消费。Viewer 只消费当前 schema，不为历史记录维护字段猜测或
-完成状态 fallback；需要保留的历史数据应由离线迁移转成当前协议。
-
-### 4.4 隐私与体积边界
-
-Session 可能包含源码、prompt 和工具结果，应默认按本地敏感数据处理，不自动上传到外部目的地。
-体积治理应依靠事件语义、可配置保留和离线汇总，不能为了缩小文件而漏记“模型实际看到了什么”。
-
-## 5. 验证 Harness 的方式
+## 验证 Harness
 
 Harness 变更至少验证：
 

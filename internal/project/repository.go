@@ -15,7 +15,7 @@ func NewRepository(layout repokit.Layout) *Repository { return &Repository{layou
 
 // Resolve keeps engineering ownership independent of each file's language.
 // +spec=`Component roots come only from the captured repokit layout; nested manifests and mixed languages do not create CCR-only boundaries`
-// +link=component://docs/project.md
+// +link=component://docs/repository.md
 func (r *Repository) Resolve(file string) (Component, FileRoles, bool) {
 	file = path.Clean(file)
 	owner := r.layout.Owner(file)

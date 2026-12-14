@@ -1,4 +1,11 @@
-# 可观测性
+# 从一次 Review 追到模型调用
+
+| 问题 | 从哪里查 | 看什么证据 |
+|---|---|---|
+| 这次评审覆盖了哪些改动？ | Review 的 Global 视图 | 入选范围、Unit 完成度、跳过和告警 |
+| 为什么这个 Unit 没有 Finding？ | Job | R1 是否完成、假设是否复核、Trial 是否通过和交付 |
+| 哪次执行消耗了预算？ | Session | 按 Run 核对请求、工具结果、用量和收卷原因 |
+| 模型当时看到了哪些材料？ | Prompt 详情 | 实际请求中的消息、源码范围和压缩后的内容 |
 
 CCR 用两个视角观察同一次执行：**SessionView 看一个 Agent Session 如何运行，JobView 看一个 Unit 如何经过 R1、R2 和 Trial 得到结果。** 两者使用 `agent-ledger/observation` 的 Node 模型，模型和工具正文来自原生 Session。
 
@@ -29,10 +36,14 @@ Unit debrief / 最终 Completion 决定完成状态；操作返回成功、Revie
 模型或工具失败、仍运行的节点、缺失 Session、截断和损坏的记录均保留证据缺口。业务已经完成但观测不完整，
 仍分别展示业务状态和 Issues，不能用一个状态掩盖另一个。
 
+例如，Unit A 和 Unit B 的假设先后进入同一条 R2 Lane。排查 A 时，从 A 的 Job 找到对应假设的
+Assessment 和 Trial，再沿复核 Operation 的 `session_ref` 打开对应调用。B 的调用只属于 B。
+如果 A 的裁决通过却没有交付，按 Fingerprint 检查是否已有其他假设先交付了同一问题。
+
 ## 1. Review 业务日志与局部 Session
 
 `internal/recording.Review` 只管理业务元数据、产物、scope 计数和录制文件生命周期，
-不保留全局对话历史。Review 不支持恢复中断的整体执行；局部循环由 PiG 调度，Harness 将执行事实写入CCR v2 Session。
+不保留全局对话历史。Review 不支持恢复中断的整体执行；局部循环由 PiG 调度，Harness 将执行事实写入 CCR v2 Session。
 同一 R2 Lane 保留上下文的连续 Execution 复用一个 Session，每次调用 loop 创建新的 Run。
 探索超时后的收卷也创建新的 Run，避免与失败尝试混淆。
 
@@ -48,6 +59,8 @@ CCR 的领域消息通过 CCR codec 注册内容类型，保留原始证据和�
 Harness 在 Execution 终态边界保存一次局部 CCR checkpoint，供加载对话状态；运行期间按事件记录，
 不按 turn 或定时保存完整状态，也不复制全局 Snapshot。辅助规划、定位等单次模型调用同样使用
 CCR v2 Session 记录请求和结果。
+
+后续任务直接使用内存中的对话状态。文件中的 checkpoint 只包含局部恢复所需的数据，模型、工具闭包和业务完成条件由新 Execution 重新绑定。
 
 Operation 从业务视角组织 Review → Unit/Lane → R1/R2/Trial（R3），并记录 CCR 拥有的构图、等待等非 loop 工作。
 调用 Operation 的 `session_ref` 只有 `session_id`、`run_id`、`execution_id` 和 `attempt`；
@@ -67,7 +80,12 @@ Review 业务日志的 schema 为 **14**，旧版 schema 显式不兼容；CCR 2
 Scope 是业务工作范围，Execution 是一次 Harness 执行；它可能包含收卷续接的多个框架 Run。
 Stage 保存源头起止时间与完成状态。多个 Unit 或 Lane 并发时，duration 不可相加作为 Review wall-clock。
 成本从实际请求/响应按调用身份计算，缺失 usage 保持 unknown，不依赖 debrief 是否生成。
-Session 与业务日志都不替代 Forge comment、代码仓和业务事实源；本地正文不自动上传。
+
+调用方可以用 `biz_id` 给整次 CCR 执行附加不透明业务身份。Harness 只在 `session_start` 持久化，
+Viewer 只展示；它不解释格式、不改变评审行为，也不进入模型 prompt。需求内容仍通过 `background` 提供。
+
+Session 可能包含源码、prompt 和工具结果，应默认按本地敏感数据处理，不自动上传到外部目的地。
+体积治理应依靠事件语义、可配置保留和离线汇总，不能为了缩小文件而漏记“模型实际看到了什么”。
 
 Viewer 用 Review 和 Session 的证据区分无发现且已完成、候选被 Trial 拦截、执行未完成三种情况。
 同一份记录也支撑回放和 eval。
@@ -302,6 +320,9 @@ CCR 通过 go.mod/go.sum 固定 Go trajectory module 的提交，构建不依赖
 安装版只需 CCR 二进制，不附加 Python 运行时。
 
 ## 3. eval：效果与轨迹闭环
+
+先核对两次运行是否覆盖相同目标，再比较成本与效果。对没有产出假设的 Unit，分别统计正常完成、预算耗尽和执行失败。
+评审策略的历史数据和实验方法见 [历史基线与对照设计](../eval/benchmark/replay.md#评审流水线的历史基线)。
 
 `eval/benchmark` 对固定数据集运行正常 Review 1/2/3，分别匹配全部 Hypothesis、有效的
 supported + caused Assessment 对应 claim，以及最终 Finding。Review 2 的视图保留 low_value，
