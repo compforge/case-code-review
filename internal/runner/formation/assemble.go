@@ -37,7 +37,7 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 		paths[ch.Path()] = true
 		selected = append(selected, ch)
 	}
-	// An explicit tighter count allows larger communities. Changed lines
+	// A limit below the selected file count allows larger communities. Changed lines
 	// and the token budget remain hard limits for every proposed merge.
 	maxUnits := len(paths)
 	maxFiles := maxGroupFiles
