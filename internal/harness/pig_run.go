@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -37,6 +36,7 @@ type piRun struct {
 	streamErr   error
 	compactions int
 	events      sync.Mutex
+	streams     sync.WaitGroup
 }
 
 func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runID string, state chat.AgentState, prompts []chat.AgentMessage) chat.Event {
@@ -70,21 +70,24 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 		stop = chat.EndReasonMaxTurns
 	} else {
 		r.agent, err = pi.NewAgent(pi.AgentOptions{
-			InitialState:     &pi.AgentInitialState{Messages: reviewInputs(state.Messages)},
-			Model:            &ai.Model{ID: e.spec.Model, Capabilities: ai.ModelCapabilities{ContextWindow: e.spec.ContextWindow}},
-			Tools:            tools,
-			MaxTurns:         e.spec.MaxTurns - r.summary.TurnCount,
-			ToolExecution:    pi.ToolModeSequential,
-			PrepareRequest:   r.prepare,
-			FinishTurn:       r.finishTurn,
-			StreamFn:         r.stream,
-			AfterEvent:       r.onPiEvent,
-			OnMessagePersist: r.persist,
+			InitialState:        &pi.AgentInitialState{Messages: reviewInputs(state.Messages)},
+			Model:               &ai.Model{ID: e.spec.Model, Capabilities: ai.ModelCapabilities{ContextWindow: e.spec.ContextWindow}},
+			Tools:               tools,
+			MaxTurns:            e.spec.MaxTurns - r.summary.TurnCount,
+			ToolExecution:       pi.ToolModeSequential,
+			PrepareRequest:      r.prepare,
+			FinishTurn:          r.finishTurn,
+			StreamFn:            r.stream,
+			BeforeToolCallHooks: []pi.BeforeToolCallHook{r.checkArguments},
+			AfterEvent:          r.onPiEvent,
+			OnMessagePersist:    r.persist,
 		})
 		if err == nil {
 			// An empty prompt still starts the wrap-up run. The retained Lane
 			// history is already committed and must not emit input events again.
 			err = r.agent.PromptMessages(ctx, reviewInputs(prompts))
+			// Cancellation may end agent iteration before the request settles.
+			r.streams.Wait()
 			state.Messages = r.history()
 			if r.streamErr != nil {
 				err = r.streamErr
@@ -160,7 +163,7 @@ func (r *piRun) observeMessages(messages ...chat.AgentMessage) {
 // its typed response and receipts, including signatures PiG cannot represent.
 // Failed synthetic assistant messages have no accepted batch.
 func (r *piRun) history() []chat.AgentMessage {
-	messages := r.agent.Messages()
+	messages := r.agent.MessagesSnapshot()
 	history := make([]chat.AgentMessage, 0, len(messages))
 	for _, m := range messages {
 		if m.Assistant != nil {
@@ -224,60 +227,6 @@ func toolDeclarations(messages []pi.AgentMessage) []pi.AgentMessage {
 		}
 	}
 	return declarations
-}
-
-func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.TranscriptContext, _ ai.StreamOptions) (_ *ai.AssistantMessageEventStream, err error) {
-	// Agent turns a failed stream setup into a synthetic assistant response.
-	// Preserve Go error identity for budget, cancellation and wrap-up decisions.
-	defer func() { r.streamErr = err }()
-	// The executable loadout is fixed for this Run. Take declarations from PiG
-	// so that the router and compactor see the same schemas PiG validates.
-	if r.specs == nil {
-		for _, schema := range ai.GetCurrentTools(transcript.Messages()) {
-			r.specs = append(r.specs, chat.ToolSpec{Name: schema.Name, Description: schema.Description, Parameters: schema.Parameters})
-		}
-	}
-	// The agent and PiG provider share a continuation queue. Yield the
-	// agent turn while CCR waits for the provider to publish its events.
-	var result chat.ModelResult
-	if turn := ai.StreamObservationFromContext(ctx); turn != nil {
-		err = turn.Await(func() error {
-			var callErr error
-			result, callErr = r.request(ctx)
-			return callErr
-		})
-	} else {
-		result, err = r.request(ctx)
-	}
-	if err != nil {
-		return nil, err
-	}
-	r.response = result.Message
-	r.usage.Add(r.response.Usage)
-	switch r.response.StopReason {
-	case chat.StopReasonError, chat.StopReasonAborted, chat.StopReasonSafety:
-		return nil, fmt.Errorf("model stopped without completing the turn: %s", r.response.StopReason)
-	}
-	answer := &ai.AssistantMessage{Model: r.spec.Model, StopReason: ai.StopReasonStop}
-	if text := r.response.TextContent(); text != "" {
-		answer.Content = append(answer.Content, ai.TextContent{Text: text})
-	}
-	for _, c := range r.response.ToolCalls() {
-		call := ai.ToolCall{ID: c.ID, Name: c.Name}
-		if err := json.Unmarshal(c.Args, &call.Arguments); err != nil || call.Arguments == nil {
-			call.ArgumentsError = "expected a JSON object for " + c.Name
-		}
-		answer.Content = append(answer.Content, call)
-		answer.StopReason = ai.StopReasonToolUse
-	}
-	if r.response.StopReason == chat.StopReasonLength {
-		answer.StopReason = ai.StopReasonLength
-	}
-	stream := ai.NewAssistantMessageEventStream()
-	if err := stream.Push(ai.DoneEvent{Message: answer, Reason: answer.StopReason}); err != nil {
-		return nil, err
-	}
-	return stream, nil
 }
 
 // +spec=`A successful terminal submission anywhere in a tool batch ends the turn. Rejected submissions and premature text receive the domain reminder.`

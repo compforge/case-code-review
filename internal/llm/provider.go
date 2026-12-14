@@ -36,13 +36,18 @@ func (e *endpoint) GenerateStream(ctx context.Context, msgs []chat.Message, tool
 		// PiG can repair incomplete arguments. Keep the original bytes for
 		// CCR's tool validation and recording, including truncated replies.
 		arguments := map[int]json.RawMessage{}
-		for event := range stream.Events(ctx) {
-			var out chat.StreamEvent
+		// An endpoint can start a response and fail before producing output.
+		// Hold the opening frames until a delta or successful completion
+		// commits this endpoint, so a retry cannot start the same turn twice.
+		var opening []chat.StreamEvent
+		published := false
+		for observation, event := range stream.ObservePublishedEvents(ctx) {
+			out := chat.StreamEvent{Type: chat.StreamEventType(event.EventType())}
 			switch ev := event.(type) {
 			case ai.TextDeltaEvent:
-				out = chat.StreamEvent{Type: chat.StreamEventTextDelta, Delta: ev.Delta}
+				out.Delta = ev.Delta
 			case ai.ThinkingDeltaEvent:
-				out = chat.StreamEvent{Type: "thinking_delta", Delta: ev.Delta}
+				out.Delta = ev.Delta
 			case ai.ToolCallDeltaEvent:
 				arguments[ev.ContentIndex] = append(arguments[ev.ContentIndex], ev.Delta...)
 				out = chat.StreamEvent{Type: "tool_delta", Delta: ev.Delta}
@@ -51,16 +56,46 @@ func (e *endpoint) GenerateStream(ctx context.Context, msgs []chat.Message, tool
 			case ai.ErrorEvent:
 				out = e.terminal(ev.Error, arguments, streamFailure(ctx, ev.Error))
 			default:
-				continue
+				if !published {
+					out.Native = event
+					opening = append(opening, out)
+					continue
+				}
 			}
-			select {
-			case events <- out:
-			case <-ctx.Done():
+			out.Native = event
+			if !published && out.Err == nil {
+				for _, frame := range opening {
+					if !sendFrame(ctx, observation, events, frame) {
+						return
+					}
+				}
+				opening = nil
+				published = true
+			}
+			if !sendFrame(ctx, observation, events, out) {
 				return
 			}
 		}
 	}()
 	return events, nil
+}
+
+// A full CCR channel must not hold the PiG continuation queue while
+// the agent is waiting for its next tick on the same queue.
+func sendFrame(ctx context.Context, observation *ai.StreamObservation, events chan<- chat.StreamEvent, frame chat.StreamEvent) bool {
+	select {
+	case events <- frame:
+		return true
+	default:
+	}
+	return observation.Await(func() error {
+		select {
+		case events <- frame:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}) == nil
 }
 
 func (e *endpoint) terminal(response *ai.AssistantMessage, arguments map[int]json.RawMessage, err error) chat.StreamEvent {

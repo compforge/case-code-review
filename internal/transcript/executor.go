@@ -99,6 +99,9 @@ func (x *ModelExecutor) Call(ctx context.Context, model ChatModel, call ModelExe
 	invoke := func(ctx context.Context, c ModelExecution) (out ModelResult, err error) {
 		req := c.Request
 		emit(Event{Type: EventModelRequest, ModelRequest: &req})
+		// A forwarding error can stop iteration before the provider finishes.
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
 		stream, err := model.GenerateStream(ctx, req.Messages, req.Tools, func(cfg *CallConfig) { *cfg = *req.Config })
 		if err != nil {
 			return out, err
@@ -107,6 +110,11 @@ func (x *ModelExecutor) Call(ctx context.Context, model ChatModel, call ModelExe
 			return out, fmt.Errorf("model returned no stream")
 		}
 		for event := range stream {
+			if c.OnStream != nil && event.Native != nil {
+				if err := c.OnStream(event.Native); err != nil {
+					return out, err
+				}
+			}
 			if event.Message.Role != "" || event.Message.Content != nil || event.Message.Usage != nil {
 				out.Message = event.Message
 			}
@@ -122,7 +130,9 @@ func (x *ModelExecutor) Call(ctx context.Context, model ChatModel, call ModelExe
 				}
 				return out, event.Err
 			default:
-				emit(Event{Type: EventModelStream, ModelStream: &event})
+				if c.OnStream == nil || event.Native == nil {
+					emit(Event{Type: EventModelStream, ModelStream: &event})
+				}
 			}
 		}
 		if ctx.Err() != nil {
