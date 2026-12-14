@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
@@ -46,36 +45,10 @@ func TestExecutionRejectsOversizedProtectedContext(t *testing.T) {
 	}
 }
 
-type overlappingSummaryModel struct {
-	scriptedClient
-	started  chan struct{}
-	canceled chan struct{}
-}
-
-func (m *overlappingSummaryModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, options ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	execution, _ := chat.ExecutionFromContext(ctx)
-	if execution.ParentID != "" {
-		close(m.started)
-		<-ctx.Done()
-		close(m.canceled)
-		return nil, ctx.Err()
-	}
-	select {
-	case <-m.started:
-		return m.scriptedClient.GenerateStream(ctx, messages, tools, options...)
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-// +case:id=background_summary_overlaps_review,desc=`a request crosses the soft threshold while the summary provider is blocked`,expect=`the conversation completes and the run cancels the summary before closing its records`
-func TestExecutionOverlapsBackgroundSummaryWithConversation(t *testing.T) {
+// +case:id=threshold_summary_before_review,desc=`the projected request reaches the compaction threshold`,expect=`the review waits for the summary and uses the accepted history, or the original input if summarization fails within budget`
+func TestExecutionCompactsBeforeConversation(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
-	defer history.Finalize()
-	messages := []chat.AgentMessage{msg.FixedText("user", "review")}
+	messages := []chat.AgentMessage{msg.FixedText("user", "review the main diff")}
 	for range 7 {
 		messages = append(messages, msg.Text("user", strings.Repeat("review evidence and reasoning ", 30)))
 	}
@@ -83,34 +56,66 @@ func TestExecutionOverlapsBackgroundSummaryWithConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &overlappingSummaryModel{started: make(chan struct{}), canceled: make(chan struct{})}
-	model.responses = []*chat.LLMResponse{textResponse("review complete")}
-	result, err := runExecution(ctx, ExecutionSpec{
-		ChatModel: model, ContextWindow: input + input/10, MaxTurns: 1, NaturalCompletion: true,
-		Messages: messages, Session: history, Scope: recording.Scope{ID: "unit-1"},
+	for _, tc := range []struct {
+		name, summary, want, absent string
+	}{
+		{"accepted", "condensed evidence", "condensed evidence", "review evidence and reasoning"},
+		{"invalid summary", "   ", "review evidence and reasoning", "condensed evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
+			defer history.Finalize()
+			model := &scriptedClient{responses: []*chat.LLMResponse{textResponse(tc.summary), textResponse("review complete")}}
+			result, err := runExecution(t.Context(), ExecutionSpec{
+				ChatModel: model, ContextWindow: input + input/10, MaxTurns: 1, NaturalCompletion: true,
+				Messages: messages, Session: history, Scope: recording.Scope{ID: "unit-1"},
+			})
+			if err != nil || result.State != OutcomeCompleted {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			requests := model.Requests()
+			if len(requests) != 2 || !strings.Contains(requestText(requests[0]), "Summarize only") {
+				t.Fatalf("expected summary then review, got %d calls", len(requests))
+			}
+			review := requestText(requests[1])
+			if !strings.Contains(review, "review the main diff") || !strings.Contains(review, tc.want) || strings.Contains(review, tc.absent) {
+				t.Fatalf("unexpected review context: %.200s", review)
+			}
+			history.Finalize()
+			records := readExecutionRecords(t, history, "llm_request")
+			if len(records) != 2 || records[0]["taskType"] != string(recording.MemoryCompressionTask) || records[1]["taskType"] != string(recording.MainTask) {
+				t.Fatalf("expected separate summary and review records, got %d", len(records))
+			}
+		})
+	}
+}
+
+type overflowClient struct {
+	scriptedClient
+	reviews []string
+}
+
+func (m *overflowClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	execution, _ := chat.ExecutionFromContext(ctx)
+	if execution.ParentID != "" {
+		return m.scriptedClient.GenerateStream(ctx, messages, tools, opts...)
+	}
+	m.reviews = append(m.reviews, requestText(chat.LLMRequest{Messages: messages}))
+	return nil, errors.New("context_length_exceeded")
+}
+
+// +case:id=overflow_one_retry,desc=`the provider rejects both the original and compressed request`,expect=`compress once and report the second overflow without retrying again`
+func TestProviderOverflowRetriesOnceWithSummary(t *testing.T) {
+	model := &overflowClient{scriptedClient: scriptedClient{responses: []*chat.LLMResponse{textResponse("short summary")}}}
+	result, err := runExecution(t.Context(), ExecutionSpec{
+		ChatModel: model, ContextWindow: 10000, MaxTurns: 1, NaturalCompletion: true,
+		Messages: []chat.AgentMessage{msg.FixedText("user", "review the diff"), msg.Text("user", strings.Repeat("earlier evidence ", 100))},
 	})
-	if err != nil || result.State != OutcomeCompleted {
+	if err == nil || !chat.IsContextOverflow(err) || result.State != OutcomeLLMError {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	select {
-	case <-model.canceled:
-	default:
-		t.Fatal("background model call still active after the execution returned")
-	}
-	if requests := model.Requests(); len(requests) != 1 || !strings.Contains(requestText(requests[0]), "review evidence and reasoning") {
-		t.Fatalf("conversation did not use its existing context while summary ran: %d requests", len(requests))
-	}
-	if history.LLMFailures() != 0 {
-		t.Fatalf("canceled background call counted as a failure: %d", history.LLMFailures())
-	}
-	history.Finalize()
-	counts := map[string]int{}
-	for _, record := range readExecutionRecords(t, history, "llm_request") {
-		key, _ := record["taskType"].(string)
-		counts[key]++
-	}
-	if counts[string(recording.MemoryCompressionTask)] != 1 || counts[string(recording.MainTask)] != 1 {
-		t.Fatalf("recorded requests by task type: %v", counts)
+	if len(model.Requests()) != 1 || len(model.reviews) != 2 || !strings.Contains(model.reviews[0], "earlier evidence") || !strings.Contains(model.reviews[1], "short summary") {
+		t.Fatalf("got %d summaries and %d review attempts", len(model.Requests()), len(model.reviews))
 	}
 }
 

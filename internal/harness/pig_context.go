@@ -4,21 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
-
-// A speculative replacement is valid for an append-only prefix. The run
-// consumes or drains it before another rewrite or a Lane handoff.
-type compactResult struct {
-	candidate  chat.ContextCommitResult
-	prefix     int
-	err        error
-	coordinate chat.Execution
-}
 
 func (r *piRun) project(ctx context.Context, history []chat.AgentMessage, artifacts chat.ArtifactReader) (chat.LLMRequest, error) {
 	view, err := r.contextManager.Project(ctx, chat.ProjectInput{Messages: history, Artifacts: artifacts})
@@ -35,8 +25,7 @@ func (r *piRun) project(ctx context.Context, history []chat.AgentMessage, artifa
 	}, nil
 }
 
-func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperation) func() compactResult {
-	history := slices.Clone(r.state.Messages)
+func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperation) (bool, error) {
 	artifacts := msg.NewMaterialSet(r.materials.ListArtifacts())
 	r.compactions++
 	id := chat.Execution{ID: fmt.Sprintf("%s-%d-%d", op, r.call.TurnIndex, r.compactions), Kind: chat.ExecutionKindCompact, TurnIndex: r.call.TurnIndex, Attempt: 1}
@@ -44,61 +33,33 @@ func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperatio
 	if op == chat.ContextRecoverOverflow {
 		reason = chat.CompactReasonOverflow
 	}
-	input := chat.CompactInput{Messages: history, Artifacts: artifacts, ModelExecutor: r.executor, RequestTokens: &tokens,
+	input := chat.CompactInput{Messages: r.state.Messages, Artifacts: artifacts, ModelExecutor: r.executor, RequestTokens: &tokens,
 		BuildRequest: func(ctx context.Context, prefix []chat.AgentMessage) (chat.LLMRequest, error) {
 			return r.project(ctx, prefix, artifacts)
 		},
 	}
-	return func() compactResult {
-		r.emit(chat.Event{Type: chat.EventContextPrepareStart, Execution: &id, ContextOperation: op})
-		candidate, err := r.contextManager.Compact(chat.ContextWithExecution(ctx, id), input, reason)
-		r.emit(chat.Event{Type: chat.EventContextPrepareEnd, Execution: &id, ContextOperation: op, Err: err})
-		candidate.Artifacts = artifacts.ListArtifacts()
-		return compactResult{candidate: candidate, prefix: len(history), err: err, coordinate: id}
+	r.emit(chat.Event{Type: chat.EventContextPrepareStart, Execution: &id, ContextOperation: op})
+	result, err := r.contextManager.Compact(chat.ContextWithExecution(ctx, id), input, reason)
+	r.emit(chat.Event{Type: chat.EventContextPrepareEnd, Execution: &id, ContextOperation: op, Err: err})
+	if errors.Is(err, compactor.ErrBudget) {
+		return false, fmt.Errorf("%w: %w", chat.ErrContextBudgetExceeded, err)
 	}
-}
-
-func (r *piRun) apply(c compactResult) error {
-	if errors.Is(c.err, compactor.ErrBudget) {
-		return fmt.Errorf("%w: %w", chat.ErrContextBudgetExceeded, c.err)
+	if err != nil || !result.Changed {
+		return false, err
 	}
-	if c.err != nil || !c.candidate.Changed {
-		return c.err
-	}
-	// A summary may finish while a later turn appends messages and materials.
-	// Publish the staged prefix atomically with all observations since its cut.
-	tail := r.state.Messages[c.prefix:]
-	materials := msg.NewMaterialSet(c.candidate.Artifacts)
-	materials.Observe(tail)
-	r.state.Messages = slices.Concat(c.candidate.Messages, tail)
-	r.materials = materials
+	r.state.Messages = result.Messages
+	r.materials = artifacts
 	r.contextManager.Sync(r.state.Messages)
-	info := c.candidate.Compaction
-	info.Committed = true
-	r.emit(chat.Event{Type: chat.EventContextCompacted, Execution: &c.coordinate, Compaction: info})
-	return nil
+	result.Compaction.Committed = true
+	r.emit(chat.Event{Type: chat.EventContextCompacted, Execution: &id, Compaction: result.Compaction})
+	return true, nil
 }
 
-// +spec=`Below the hard limit summaries may overlap the model call. At the hard limit reproject the accepted history before dispatch, including tool schemas.`
+// +spec=`Wait for threshold compaction before dispatch. Only a request that still fits may proceed after a failed summary. Retry provider overflow once after reducing history.`
 // +link=component://docs/harness.md
 func (r *piRun) request(ctx context.Context) (chat.ModelResult, error) {
 	var zero chat.ModelResult
-	if r.background != nil {
-		select {
-		case result := <-r.background:
-			r.background = nil
-			// Failed speculative work has already been recorded. It must
-			// not reject a conversation which still fits its budget.
-			if result.err == nil {
-				if err := r.apply(result); err != nil {
-					return zero, err
-				}
-			}
-		default:
-		}
-	}
 	window := r.contextManager.window
-	compressed := false
 	for projection := 1; ; projection++ {
 		if err := ctx.Err(); err != nil {
 			return zero, err
@@ -118,51 +79,34 @@ func (r *piRun) request(ctx context.Context) (chat.ModelResult, error) {
 			if err != nil {
 				return zero, err
 			}
-			if tokens >= window {
-				if r.background != nil {
-					result := <-r.background
-					r.background = nil
-					if err := r.apply(result); err != nil {
-						return zero, err
-					}
-					continue
-				}
-				if compressed {
-					return zero, fmt.Errorf("%w: input=%d window=%d after compaction", chat.ErrContextBudgetExceeded, tokens, window)
-				}
-				compressed = true
-				result := r.compact(ctx, tokens, chat.ContextCompact)()
-				if err := r.apply(result); err != nil {
+			if projection == 1 && tokens >= r.contextManager.compactAt {
+				changed, err := r.compact(ctx, tokens, chat.ContextCompact)
+				if err != nil && tokens >= window {
 					return zero, err
 				}
-				if !result.candidate.Changed {
-					return zero, fmt.Errorf("%w: input=%d window=%d", chat.ErrContextBudgetExceeded, tokens, window)
+				if changed {
+					// Rebuild the actual provider input, including tool schemas.
+					continue
 				}
-				continue
+				if err := ctx.Err(); err != nil {
+					return zero, err
+				}
 			}
-			if !compressed && tokens >= r.contextManager.compactAt && r.background == nil {
-				job := r.compact(r.ctx, tokens, chat.ContextBackgroundCompact)
-				ch := make(chan compactResult, 1)
-				r.background = ch
-				go func() { ch <- job() }()
+			if tokens >= window {
+				return zero, fmt.Errorf("%w: input=%d window=%d after compaction", chat.ErrContextBudgetExceeded, tokens, window)
 			}
 		}
 		result, err := r.executor.Call(callCtx, r.model, chat.ModelExecution{Execution: coord, Request: req, Artifacts: r.materials})
 		if err == nil || window == 0 || !chat.IsContextOverflow(err) || coord.Attempt > 1 {
 			return result, err
 		}
-		if r.background != nil {
-			<-r.background
-			r.background = nil
+		changed, compactErr := r.compact(ctx, tokens, chat.ContextRecoverOverflow)
+		if compactErr != nil {
+			return zero, compactErr
 		}
-		change := r.compact(ctx, tokens, chat.ContextRecoverOverflow)()
-		if err := r.apply(change); err != nil {
-			return zero, err
-		}
-		if !change.candidate.Changed {
+		if !changed {
 			return zero, err
 		}
 		r.call.Attempt++
-		compressed = true
 	}
 }

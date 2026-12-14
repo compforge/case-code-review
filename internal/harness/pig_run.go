@@ -23,7 +23,6 @@ import (
 // +link=component://docs/harness.md
 type piRun struct {
 	*Execution
-	ctx         context.Context
 	timing      *executionOperations
 	runID       string
 	state       chat.AgentState
@@ -34,7 +33,6 @@ type piRun struct {
 	call        chat.Execution
 	response    chat.Message
 	pending     string
-	background  chan compactResult
 	compactions int
 	events      sync.Mutex
 }
@@ -73,13 +71,7 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 		}
 		// The host owns the provider-specific history (including opaque reasoning
 		// signatures). PiG owns turn scheduling, argument validation and tool calls.
-		runCtx, cancel := context.WithCancel(ctx)
-		r.ctx = runCtx
-		_, err = pi.RunAgentLoop(runCtx, inputs, pi.AgentContext{Tools: tools}, config, r.onPiEvent, r.stream)
-		cancel()
-		if r.background != nil {
-			<-r.background
-		}
+		_, err = pi.RunAgentLoop(ctx, inputs, pi.AgentContext{Tools: tools}, config, r.onPiEvent, r.stream)
 		switch {
 		case ctx.Err() != nil:
 			stop, err = chat.EndReasonAborted, ctx.Err()
@@ -113,8 +105,7 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 	return end
 }
 
-// All recording and callbacks are serialized, including concurrent summary
-// requests. Recording errors remain advisory and cannot abort a review.
+// Serialize recording and callbacks from model streams and tool execution.
 func (r *piRun) emit(ev chat.Event) {
 	r.events.Lock()
 	defer r.events.Unlock()

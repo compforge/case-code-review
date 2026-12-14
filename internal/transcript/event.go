@@ -46,10 +46,9 @@ const (
 type ContextOperation string
 
 const (
-	ContextCompact           ContextOperation = "compact"
-	ContextProject           ContextOperation = "project"
-	ContextRecoverOverflow   ContextOperation = "recover_overflow"
-	ContextBackgroundCompact ContextOperation = "background_compact"
+	ContextCompact         ContextOperation = "compact"
+	ContextProject         ContextOperation = "project"
+	ContextRecoverOverflow ContextOperation = "recover_overflow"
 )
 
 type RunSummary struct {

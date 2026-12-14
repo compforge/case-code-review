@@ -18,7 +18,7 @@ import (
 
 // contextManager keeps CCR's typed messages alive until the provider boundary.
 // Projection deduplicates request evidence. CCR uses the same retention
-// policy for speculative summaries and synchronous recovery.
+// policy for threshold compaction and overflow recovery.
 type contextManager struct {
 	window       int
 	compactAt    int

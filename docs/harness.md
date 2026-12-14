@@ -137,7 +137,7 @@ Session 的工具记录保留 provider 返回值，模型请求记录反映实�
 Artifact 是调用者在 Loop 中维护、利用的具名数据对象。其内容、可变性、消息关联和用途由调用者定义，
 可以用于 prompt 投影，也可以用于工具、流程或结果处理。Harness 用 `msg.MaterialSet` 按 ID 管理材料。
 CCR 当前用它登记源码、diff 和 Clue 正文；这些不可变、内容寻址的类型是 CCR 的具体策略。
-Harness 从 LoopSession 恢复材料，提交初始消息、增量输入和工具结果时登记新材料。压缩使用独立副本，只有接受候选后才同步材料和后台压缩期间追加的消息。
+Harness 从 LoopSession 恢复材料，提交初始消息、增量输入和工具结果时登记新材料。压缩使用独立的材料副本，仅在成功替换历史时一起提交。
 `SourceArtifact` 保存完整源码行，其身份包含 snapshot/ref、path 与正文；重叠范围和不同内容各自保留，
 并行工具无需覆盖共享的文件记录。材料字段支持 codec；Session 仍记录实际 prompt 与工具事实。
 
@@ -208,10 +208,12 @@ partial/incomplete，不把空输出包装成成功；此前已被领域层接�
 默认 review 上下文为 200000 token，scan 为 58888，输出上限均为 16384；CLI 的
 `--max-completion-tokens` 可覆盖输出上限。未声明输出字段的自定义模板沿用其原 `MAX_TOKENS`。
 
-对话请求接近输入预算的 80% 时，Harness 在后台准备压缩候选，评审继续使用已接受的上下文。
-CCR 的 ZoneCompactor 保留任务指令、必要材料和最近的完整工具轮次，并摘要中间历史。超过输入预算时，
-Harness 优先使用已有候选，必要时同步压缩并重新估算，无法满足预算时以 truncated 结束。当前 Run 结束时取消
-还在运行的后台摘要，先收齐调用记录和已报告的 usage，再关闭 Run。
+CCR 使用 PiG 的 `agent.RunAgentLoop`。该入口由宿主管理历史，`coding.Session` 的
+`OnSessionBeforeCompact` 钩子只在使用该 Session 时生效。CCR 沿用 PiG 的同步时序，
+在发送请求前等待 ZoneCompactor 完成，再根据替换后的历史和工具声明重新估算输入。
+达到阈值后每次请求只尝试一次预压缩。摘要失败或没有可替换内容时，若原请求仍在窗口内，
+保留原文继续评审。达到硬上限时禁止发送超预算请求。Provider 报告 overflow 时，
+只有缩减历史成功才重试一次。无法缩减受保护材料时以 truncated 结束。
 
 模型返回的 reasoning 与可见正文分别保存。后续 assistant 工具调用消息保留 provider 的 reasoning
 字段，避免工具结果回传后丢失协议要求的思考内容；Session 按实际返回值记录这两部分。

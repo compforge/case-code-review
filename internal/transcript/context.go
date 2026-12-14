@@ -91,7 +91,6 @@ type Compactor interface {
 }
 type ContextCommitResult struct {
 	Messages   []AgentMessage
-	Artifacts  []Artifact
 	Changed    bool
 	Usage      *ContextUsage
 	Compaction *CompactionInfo
