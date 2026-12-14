@@ -46,7 +46,7 @@ func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperatio
 		return false, err
 	}
 	// Keep the active tool declarations while replacing the accepted history.
-	next := toolDeclarations(r.agent.Messages())
+	next := toolDeclarations(r.agent.MessagesSnapshot())
 	r.agent.SetMessages(append(next, reviewInputs(result.Messages)...))
 	clear(r.accepted)
 	r.materials = artifacts
@@ -56,9 +56,9 @@ func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperatio
 	return true, nil
 }
 
-// +spec=`Wait for threshold compaction before dispatch. Only a request that still fits may proceed after a failed summary. Retry provider overflow once after reducing history.`
+// +spec=`Wait for threshold compaction before dispatch. Only a request that still fits may proceed after a failed summary. Retry provider overflow once after reducing history only if no output was published.`
 // +link=component://docs/harness.md
-func (r *piRun) request(ctx context.Context) (chat.ModelResult, error) {
+func (r *piRun) request(ctx context.Context, stream *turnStream) (chat.ModelResult, error) {
 	var zero chat.ModelResult
 	window := r.contextManager.window
 	for projection := 1; ; projection++ {
@@ -97,8 +97,9 @@ func (r *piRun) request(ctx context.Context) (chat.ModelResult, error) {
 				return zero, fmt.Errorf("%w: input=%d window=%d after compaction", chat.ErrContextBudgetExceeded, tokens, window)
 			}
 		}
-		result, err := r.executor.Call(callCtx, r.model, chat.ModelExecution{Execution: coord, Request: req, Artifacts: r.materials})
-		if err == nil || window == 0 || !chat.IsContextOverflow(err) || coord.Attempt > 1 {
+		stream.terminal = nil
+		result, err := r.executor.Call(callCtx, r.model, chat.ModelExecution{Execution: coord, Request: req, Artifacts: r.materials, OnStream: stream.forward})
+		if err == nil || stream.published || window == 0 || !chat.IsContextOverflow(err) || coord.Attempt > 1 {
 			return result, err
 		}
 		changed, compactErr := r.compact(ctx, tokens, chat.ContextRecoverOverflow)

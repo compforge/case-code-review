@@ -281,7 +281,7 @@ Provider 执行策略，使开关两臂共享相同 prompt 和 tool schema，避
 - `InitialState` 恢复 Lane 已提交的消息，`PromptMessages` 接收新增输入。续答和交卷提醒通过 `Steer` 排队，只有实际进入下一轮的提示才由 `OnMessagePersist` 记录。
 - `FinishTurn` 在工具结果配对后，将原始响应和回执关联到对应的 PiG assistant 消息。重建上下文时沿 Agent 的消息顺序取出已接受的回合。模型失败产生的临时错误消息不进入下一次 Lane 执行。
 - `PrepareRequest` 处理阶段提示和剩余预算。压缩成功后通过 `SetMessages` 更新历史，保留工具声明并释放被替换回合的关联。
-- `StreamFn` 从 PiG 取工具声明，复用现有 ChatModel、路由和请求记录。传输层保留流式进度、usage 和 provider 签名，最终回复交给 PiG 调度工具。
+- `StreamFn` 从 PiG 取工具声明，复用现有 ChatModel、路由和请求记录。它立即返回开放的事件流。首个增量到达后，Agent 就能收到选中端点的思考、文本和工具参数事件。此后禁止切换端点或压缩重试，以免拼接两次响应。CCR 完成用量记录和参数规范化后再转发终态，保留 PiG 的模型身份与签名。原始参数不完整时，工具钩子会阻止执行。
 - `FinishTurn` 在整批结果返回后校验调用配对并决定是否继续。只要批内有已接受的终态提交，就不再发起下一次模型请求。校验失败的调用以错误回执返回模型。
 - R1 的 `codemode` 使用 PiG QuickJS 沙箱。Executor 复用编译产物，每个脚本只获得当前快照授权的读取工具。子调用单独计入观测，只有脚本返回值进入会话。脚本最多调用 64 次，运行期限为 30 秒，结果超过 32 KiB 时返回截断预览。
 
@@ -309,9 +309,9 @@ an explicit truncated response, and CCR's existing continuation/wrap-up policy
 handles it. Endpoint attempts report safe labels, timing, timeout scope and
 failover decisions; these facts do not prove production latency improvements.
 
-CCR uses `ModelExecutor.Call` for Loop, summary and auxiliary calls. The provider
-request uses streaming; the executor returns the final result and publishes
-incremental facts. Harness recording, output budgets and lossless tool argument
+CCR uses `ModelExecutor.Call` for Loop, summary and auxiliary calls. Only a Loop
+call forwards live provider events into the agent. Summary and auxiliary calls
+retain their own progress and terminal results. Harness recording, output budgets and lossless tool argument
 repair run as model middleware. `CompactInput.ModelExecutor` and staged
 artifacts pass through ContextManager and zone compaction explicitly. Summary
 progress never becomes a conversation message. The final system message gets a

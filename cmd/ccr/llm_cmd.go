@@ -14,19 +14,27 @@ import (
 )
 
 func runLLM(args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
 		printLLMUsage()
 		return nil
 	}
 
 	switch args[0] {
 	case "test":
+		// Only the bare test command is allowed to contact the configured model.
+		if len(args) == 2 && (args[1] == "--help" || args[1] == "-h") {
+			fmt.Println("Usage: ccr llm test\n\nSend a short test conversation to the configured model. This uses the model API and may incur charges.")
+			return nil
+		}
+		if len(args) != 1 {
+			return fmt.Errorf("unexpected argument %q for 'ccr llm test'. Run 'ccr llm test --help' for usage", args[1])
+		}
 		return runLLMTest()
 	case "providers":
 		runLLMProviders()
 		return nil
 	default:
-		return fmt.Errorf("unknown llm sub-command: %s\nRun 'ocr llm' for usage", args[0])
+		return fmt.Errorf("unknown llm sub-command: %s\nRun 'ccr llm' for usage", args[0])
 	}
 }
 
@@ -106,21 +114,21 @@ func runLLMProviders() {
 	if err := w.Flush(); err != nil {
 		fmt.Fprintf(os.Stderr, "warning: failed to flush output: %v\n", err)
 	}
-	fmt.Println("\nUse 'ocr config provider' to configure a provider interactively.")
-	fmt.Println("Use 'ocr config set provider <name>' to switch providers non-interactively.")
+	fmt.Println("\nUse 'ccr config provider' to configure a provider interactively.")
+	fmt.Println("Use 'ccr config set provider <name>' to switch providers non-interactively.")
 }
 
 func printLLMUsage() {
 	fmt.Println(`LLM utility commands.
 
 Usage:
-  ocr llm <sub-command>
+  ccr llm <sub-command>
 
 Sub-commands:
   test         Send a test conversation to the configured LLM model
   providers    List all built-in LLM providers
 
 Examples:
-  ocr llm test                   Verify LLM connectivity and configuration
-  ocr llm providers              List available built-in providers`)
+  ccr llm test                   Verify LLM connectivity and configuration
+  ccr llm providers              List available built-in providers`)
 }

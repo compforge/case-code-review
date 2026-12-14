@@ -3,6 +3,8 @@ package transcript
 import (
 	"context"
 	"time"
+
+	"github.com/Pi-in-Go/PiG/ai"
 )
 
 type ExecutionKind string
@@ -50,7 +52,9 @@ type ChatModel interface {
 }
 
 type StreamEvent struct {
-	Type StreamEventType
+	// Native stays on the live stream. Recording uses the typed Message.
+	Native ai.AssistantMessageEvent `json:"-"`
+	Type   StreamEventType
 
 	Delta   string
 	Message Message
@@ -81,6 +85,8 @@ type ModelExecution struct {
 	Artifacts ArtifactManager
 	Execution
 	Request LLMRequest
+	// Only the conversation publishes into the running agent.
+	OnStream func(ai.AssistantMessageEvent) error `json:"-"`
 }
 
 type ModelResult struct {
