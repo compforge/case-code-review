@@ -9,12 +9,12 @@ require (
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/compforge/agent-ledger/go v0.0.0-20261026033357-2b1898bebf55
 	github.com/compforge/agentgo v0.3.0
-	github.com/compforge/codegraph v0.17.12-0.20261210125931-e00ac6f324ce
+	github.com/compforge/codegraph v0.17.12-0.20261213082537-28813bb09584
 	github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3
 	github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8
-	github.com/compforge/repokit/toolkit/go v0.100.2-0.20261210131617-47e95ece2d1e
+	github.com/compforge/repokit/toolkit/go v0.100.2-0.20261214015359-63d19132a9a0
 	github.com/gofrs/flock v0.13.0
-	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261210111949-2fd1872e3ef0
+	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261213020022-eb823e38eb8a
 	github.com/pkoukk/tiktoken-go v0.1.8
 	go.opentelemetry.io/otel v1.43.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.43.0
