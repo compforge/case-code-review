@@ -11,7 +11,7 @@ ExecutionSpec ──▶ Execution.Run ──▶ ExecutionResult
                       ├─ ContextManager
                       ├─ Tool / Hook adapters
                       ├─ Recorder
-                      └─ PiG RunAgentLoop
+                      └─ PiG Agent
                               │
                               └─ events + session JSONL
 ```
@@ -19,7 +19,7 @@ ExecutionSpec ──▶ Execution.Run ──▶ ExecutionResult
 | 对象 | 责任 |
 |---|---|
 | `ExecutionSpec` | 一次执行的输入消息、工具、hook、预算和 scope |
-| `Execution` | 单次运行的聚合根，持有 ContextManager、Recorder、完成状态与 PiG RunAgentLoop 生命周期 |
+| `Execution` | 单次运行的聚合根，持有 ContextManager、Recorder、完成状态与 PiG Agent 生命周期 |
 | `ContextManager` | 注入、去重、淘汰、压缩和投影上下文 |
 | `Tool Registry` | 把工具定义、provider 与执行身份绑定 |
 | `Hook / Event` | 提供领域扩展点和稳定观测事件 |
@@ -33,8 +33,8 @@ Viewer 只展示；它不解释格式、不改变评审行为，也不进入模�
 Runner 可以用 Harness 执行 Unit Review 或 Hypothesis Review；Harness 不反向 import Runner、Unit、
 Assessment 等评审领域对象。领域语义通过消息、工具、hook 和 event 适配进入。
 
-Lane、Assessment 和试验性的 Review Team 由 Runner 的评审扩展接入这些机制。消息生命周期由 CCR
-`AgentMessage` 契约承载。
+Lane、Assessment 和试验性的 Review Team 由 Runner 的评审扩展接入这些机制。消息顺序由 PiG Agent 管理，CCR 通过
+`AgentMessage` 保留评审材料和模型回放数据。
 
 ## 2. 流程
 
@@ -55,7 +55,7 @@ result, err := execution.Run(ctx)
 由本次 Execution 重新绑定。状态保持在 Harness 边界内，调用方独占使用，并在最后一次执行结束后关闭。
 
 Review 2 Lane 持有 LoopSession，Worker 每次执行一个 Hypothesis 后释放调度容量。LoopSession 无需常驻
-Agent 或执行协程。每个新 Hypothesis 通过 PiG `RunAgentLoop` 开始新运行，重置轮次与错误计数。同一任务因探索期限到达而收卷时，Harness 把已接受的消息、材料和剩余轮次交给新的 Run。
+Agent 或执行协程。每个新 Hypothesis 通过 PiG `Agent.PromptMessages` 开始新运行，重置轮次与错误计数。同一任务因探索期限到达而收卷时，Harness 把已接受的消息、材料和剩余轮次交给新的 Run。
 
 ### 2.2 每轮模型与工具循环
 
@@ -170,7 +170,7 @@ Harness 在 PiG 的 `StreamFn` 中调用 `contextManager.Project`。执行和 dr
 
 当达到阈值或 provider 报告 overflow 时，`compactor.ZoneCompactor` 选择历史段。当前任务、它声明的主 diff、system 消息和最近的完整 assistant/tool 轮次受到保护。新任务开始后，已完成任务的材料可以进入历史。首次调用前启用 `file_evict` 时，优先缩减可重新读取的低优先级预加载。其余情况下，CCR 将可替换的历史区间交给 `transcript/memory` 的摘要实现，并把返回的半开区间映射回原始历史。
 
-ZoneCompactor 在生成候选前校验工具配对，Harness 负责提交。摘要请求可复用会话前缀；投影丢失所需原文时由 CCR 改用原始 transcript。已接受的摘要可随原始材料恢复。遇到硬窗口限制或 overflow 且没有可缩减的历史时，CCR 将预算不足报告为 truncated。
+ZoneCompactor 在生成候选前校验工具配对，Harness 负责提交。摘要请求只对待替换区间之前的前缀做投影，再附上该区间的原文。即使文件去重改变消息数量，摘要也保留任务与必要 diff。已接受的摘要可随原始材料恢复。遇到硬窗口限制或 overflow 且没有可缩减的历史时，CCR 将预算不足报告为 truncated。
 
 `context.zones` Operation 记录每区消息数、估算 token、执行策略、目标与结果，包括未达标的尝试；
 整体提交结果仍通过 CCR 的 `context_compacted` 事件记录。这里的 token 是上下文估算，实际调用
@@ -208,7 +208,7 @@ partial/incomplete，不把空输出包装成成功；此前已被领域层接�
 默认 review 上下文为 200000 token，scan 为 58888，输出上限均为 16384；CLI 的
 `--max-completion-tokens` 可覆盖输出上限。未声明输出字段的自定义模板沿用其原 `MAX_TOKENS`。
 
-CCR 使用 PiG 的 `agent.RunAgentLoop`。该入口由宿主管理历史，`coding.Session` 的
+CCR 使用 PiG 的 `agent.Agent`。PiG 管理当前 Run 的消息，宿主控制评审材料的保留策略，`coding.Session` 的
 `OnSessionBeforeCompact` 钩子只在使用该 Session 时生效。CCR 沿用 PiG 的同步时序，
 在发送请求前等待 ZoneCompactor 完成，再根据替换后的历史和工具声明重新估算输入。
 达到阈值后每次请求只尝试一次预压缩。摘要失败或没有可替换内容时，若原请求仍在窗口内，
@@ -276,9 +276,11 @@ Provider 执行策略，使开关两臂共享相同 prompt 和 tool schema，避
 
 ### 3.5 PiG 执行循环与 CCR 会话
 
-从 v2.0.0 开始，构建要求 Go 1.27。Review 1、Review 2 和 scan 共用 PiG 的 `agent.RunAgentLoop`，没有运行时选择开关。每个 Run 绑定独立的工具和回调。PiG 管理轮次、参数校验、顺序执行和工具事件。CCR 保留评审领域状态。
+从 v2.0.0 开始，构建要求 Go 1.27。Review 1、Review 2 和 scan 共用 PiG 的 `agent.Agent`，没有运行时选择开关。每个 Run 绑定独立的工具和回调。PiG 管理轮次、参数校验、顺序执行和工具事件。CCR 保留评审领域状态。
 
-- `PrepareRequest` 处理阶段提示和剩余预算。PiG transcript 保留工具声明，CCR 使用带类型的历史生成实际模型输入，避免重复发送未经裁剪的工具正文。
+- `InitialState` 恢复 Lane 已提交的消息，`PromptMessages` 接收新增输入。续答和交卷提醒通过 `Steer` 排队，只有实际进入下一轮的提示才由 `OnMessagePersist` 记录。
+- `FinishTurn` 在工具结果配对后，将原始响应和回执关联到对应的 PiG assistant 消息。重建上下文时沿 Agent 的消息顺序取出已接受的回合。模型失败产生的临时错误消息不进入下一次 Lane 执行。
+- `PrepareRequest` 处理阶段提示和剩余预算。压缩成功后通过 `SetMessages` 更新历史，保留工具声明并释放被替换回合的关联。
 - `StreamFn` 从 PiG 取工具声明，复用现有 ChatModel、路由和请求记录。传输层保留流式进度、usage 和 provider 签名，最终回复交给 PiG 调度工具。
 - `FinishTurn` 在整批结果返回后校验调用配对并决定是否继续。只要批内有已接受的终态提交，就不再发起下一次模型请求。校验失败的调用以错误回执返回模型。
 - R1 的 `codemode` 使用 PiG QuickJS 沙箱。Executor 复用编译产物，每个脚本只获得当前快照授权的读取工具。子调用单独计入观测，只有脚本返回值进入会话。脚本最多调用 64 次，运行期限为 30 秒，结果超过 32 KiB 时返回截断预览。

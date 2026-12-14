@@ -87,12 +87,12 @@ func TestZoneCompactorPreservesTaskAndRecentParallelRound(t *testing.T) {
 	model := &summaryModel{}
 	policy := ZoneCompactor{KeepRecentTokens: 1, Summary: memory.NewSummaryCompactor(memory.FullSummaryConfig{Model: model})}
 	prefixBuilt := false
-	change, err := policy.Compact(t.Context(), chat.CompactInput{Messages: input, BuildRequest: func(_ context.Context, prefix []chat.AgentMessage) (chat.LLMRequest, error) {
+	change, err := policy.Compact(t.Context(), chat.CompactInput{Messages: input, ProjectPrefix: func(_ context.Context, prefix []chat.AgentMessage) ([]chat.Message, error) {
 		prefixBuilt = true
-		if !reflect.DeepEqual(prefix, input[:1+len(old)]) {
+		if !reflect.DeepEqual(prefix, input[:1]) {
 			t.Fatal("checkpoint request omitted task or included the protected tail")
 		}
-		return chat.LLMRequest{Messages: chat.ToMessages(prefix)}, nil
+		return chat.ToMessages(prefix), nil
 	}}, chat.CompactReasonThreshold)
 	if !prefixBuilt {
 		t.Fatal("checkpoint bypassed the conversation request builder")

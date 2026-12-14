@@ -267,7 +267,7 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 		end = e.runPi(ctx, timing, runID, state, nil)
 	}
 	if end.State != nil {
-		session.retain(*end.State)
+		session.state = *end.State
 		if e.localRun != nil && e.recordingErr == nil {
 			e.recordingError(e.localRun.SaveCheckpoint(chat.AgentSnapshot{State: session.state}))
 		}

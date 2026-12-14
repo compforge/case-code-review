@@ -40,12 +40,6 @@ func (s *LoopSession) acquire() error {
 }
 func (s *LoopSession) release() { s.mu.Unlock() }
 
-func (s *LoopSession) retain(state chat.AgentState) {
-	// Tools contain execution-bound closures. Only portable state survives a run.
-	state.Tools = nil
-	s.state = state
-}
-
 // Close releases the native Session after its last execution.
 func (s *LoopSession) Close() error {
 	s.mu.Lock()

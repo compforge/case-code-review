@@ -80,10 +80,12 @@ type ContextSnapshot struct {
 	TranscriptMessages, ActiveMessages int
 }
 type CompactInput struct {
+	// Prefix is projected for context but never replaced by the summary.
+	Prefix        []AgentMessage
 	Messages      []AgentMessage
 	Artifacts     ArtifactManager
 	RequestTokens *int
-	BuildRequest  func(context.Context, []AgentMessage) (LLMRequest, error)
+	ProjectPrefix func(context.Context, []AgentMessage) ([]Message, error)
 	ModelExecutor *ModelExecutor
 }
 type Compactor interface {

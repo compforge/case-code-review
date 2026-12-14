@@ -36,12 +36,14 @@ Unit debrief / 最终 Completion 决定完成状态；操作返回成功、Revie
 同一 R2 Lane 保留上下文的连续 Execution 复用一个 Session，每次调用 loop 创建新的 Run。
 探索超时后的收卷也创建新的 Run，避免与失败尝试混淆。
 
-PiG 的 `RunAgentLoop` 在 CCR 内嵌执行。CCR 按调用记录实际请求、模型返回、工具结果和检查点。
+每个 Run 使用独立的 PiG `agent.Agent`，相邻 Run 通过 CCR 的类型化检查点延续对话。CCR 按调用记录实际请求、模型返回、工具结果和检查点。
 读取时，`internal/session` 用 Agent Ledger 的 `go/pig/observation` 和共享 `observation.Builder` 生成 SessionView。
 PiG coding session 的 v3 entry tree 有独立读取入口，CCR 没有把它用作执行日志。
 
 CCR v2 Session 使用独立的 JSONL 格式，记录 `model_request`、`model_exec_end`、`tool_exec_end`、
 消息提交、context projection/compaction 和 run 边界。模型、工具正文只在这里存储。
+`context_projected` 与主模型的 `model_request` 对应。预算估算、压缩前被替换的投影和摘要请求
+不计入主评审的材料曝光，ATIF 的 `initial_context` 取首次主请求的投影。
 CCR 的领域消息通过 CCR codec 注册内容类型，保留原始证据和当前压缩视图，不修改 Session envelope。
 Harness 在 Execution 终态边界保存一次局部 CCR checkpoint，供加载对话状态；运行期间按事件记录，
 不按 turn 或定时保存完整状态，也不复制全局 Snapshot。辅助规划、定位等单次模型调用同样使用

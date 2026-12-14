@@ -30,6 +30,7 @@ type contextManager struct {
 	snapshot       *chat.ContextSnapshot
 	visibleFiles   []visibleFile
 	pendingFiles   []visibleFile
+	pendingItems   []chat.ContextItem
 	pendingRequest chat.Execution
 }
 
@@ -89,6 +90,7 @@ func (m *contextManager) Project(ctx context.Context, input chat.ProjectInput) (
 	if execution.Kind == chat.ExecutionKindModel && execution.ParentID == "" {
 		m.mu.Lock()
 		m.pendingFiles, m.pendingRequest = files, execution
+		m.pendingItems = chat.CollectContextItems(view)
 		m.mu.Unlock()
 	}
 	return view, nil
@@ -174,14 +176,17 @@ func (m *contextManager) estimateUsage(messages []chat.AgentMessage) *chat.Conte
 
 // observeRequest records only evidence in a conversation model call. Budget
 // projections and checkpoint requests may be computed without reaching that model.
-func (m *contextManager) observeRequest(request chat.Execution) {
+func (m *contextManager) observeRequest(request chat.Execution) []chat.ContextItem {
+	var items []chat.ContextItem
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.visibleFiles = nil
 	if m.pendingRequest.ID == request.ID && m.pendingRequest.Attempt == request.Attempt {
 		m.visibleFiles = m.pendingFiles
+		items = m.pendingItems
 	}
-	m.pendingFiles = nil
+	m.pendingFiles, m.pendingItems = nil, nil
+	return items
 }
 
 // coveredFileRead returns a lightweight result when the exact range requested

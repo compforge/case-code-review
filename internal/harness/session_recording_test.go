@@ -174,9 +174,6 @@ func TestLoopSessionCheckpointRunsWithoutResidentAgent(t *testing.T) {
 		t.Fatalf("first=%+v err=%v", first, err)
 	}
 	id := session.local.ID()
-	if len(session.state.Tools) != 0 {
-		t.Fatal("retained execution-bound tool closures")
-	}
 	if err := session.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +190,7 @@ func TestLoopSessionCheckpointRunsWithoutResidentAgent(t *testing.T) {
 		local.Close()
 		t.Fatalf("checkpoint exists=%v err=%v", ok, err)
 	}
-	if snapshot.State.Progress.Active || snapshot.State.Progress.CompletedTurns != 1 || len(snapshot.State.Artifacts) != 1 {
+	if snapshot.State.Progress.EndReason != chat.EndReasonStop || snapshot.State.Progress.CompletedTurns != 1 || len(snapshot.State.Artifacts) != 1 {
 		local.Close()
 		t.Fatalf("checkpoint lost committed state: %+v", snapshot.State)
 	}
