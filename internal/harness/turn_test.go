@@ -50,6 +50,36 @@ func TestWrapUpConditionsAreIndependentAndReminderIsOnce(t *testing.T) {
 	}
 }
 
+// +case=Changing the cache split of a 10000-token prompt cannot shorten the investigation.
+// +link=component://docs/harness.md
+func TestWrapUpForecastIgnoresCacheSplit(t *testing.T) {
+	var wantInvestigation, wantWrapUp int64
+	for i, usage := range []chat.Usage{
+		{Input: 10000},
+		{Input: 2000, CacheRead: 8000},
+		{CacheRead: 10000},
+		{Input: 1000, CacheRead: 8000, CacheWrite: 1000},
+	} {
+		c := newTurnController(ExecutionSpec{
+			ChatModel: llm.NewBudgetModel(&scriptedClient{}, 40000, nil),
+			MaxTurns:  30, MaxTokens: 20000, WrapUpPrompt: "finish",
+		})
+		response := chat.Message{
+			Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock("ok")},
+			StopReason: chat.StopReasonStop, Usage: &usage,
+		}
+		history := []chat.AgentMessage{response}
+		investigation, wrapUp := c.forecast(history)
+		t.Logf("input=%d read=%d write=%d forecast=%d", usage.Input, usage.CacheRead, usage.CacheWrite, investigation+wrapUp)
+		if i == 0 {
+			wantInvestigation, wantWrapUp = investigation, wrapUp
+		}
+		if investigation != wantInvestigation || wrapUp != wantWrapUp || c.shouldWrapUp(t.Context(), 2, history) {
+			t.Fatalf("usage=%+v forecast=%d+%d want %d+%d without early wrap-up", usage, investigation, wrapUp, wantInvestigation, wantWrapUp)
+		}
+	}
+}
+
 func TestWrapUpForecastUsesUsageThenCompactedBaseline(t *testing.T) {
 	controller := newTurnController(ExecutionSpec{MaxTokens: 20000, WrapUpPrompt: "finish", ToolDefs: []llm.ToolDef{toolDef("read_files")}})
 	response, err := normalizeResponse(toolCallResponse("read_files", `{}`, &chat.Usage{Input: 30000, Output: 8000}), nil)

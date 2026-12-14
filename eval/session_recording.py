@@ -139,7 +139,17 @@ def _loop_records(path: Path, stages: dict, gaps: list[str]) -> list[dict]:
             facts.update(content=wire.get("content", ""), reasoning=wire.get("reasoning_content", ""), stop_reason=message.get("stop_reason"))
             usage = message.get("usage")
             if usage:
-                facts.update(model=usage.get("model"), usage_source="reported", usage={"prompt_tokens": usage.get("input", 0) + usage.get("cache_write", 0), "completion_tokens": usage.get("output", 0), "reasoning_tokens": usage.get("reasoning", 0), "cache_read_tokens": usage.get("cache_read", 0), "cache_write_tokens": usage.get("cache_write", 0)})
+                # Older Session v2 records already included cache reads in input.
+                prompt = usage.get("prompt_tokens")
+                if prompt is None:
+                    prompt = usage.get("input", 0) + usage.get("cache_write", 0)
+                facts.update(model=usage.get("model"), usage_source="reported", usage={
+                    "prompt_tokens": prompt,
+                    "completion_tokens": usage.get("output", 0),
+                    "reasoning_tokens": usage.get("reasoning", 0),
+                    "cache_read_tokens": usage.get("cache_read", 0),
+                    "cache_write_tokens": usage.get("cache_write", 0),
+                })
             facts["tool_calls"] = []
             for call in wire.get("tool_calls", []):
                 facts["tool_calls"].append({"id": call["id"], **call["function"]})

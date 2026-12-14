@@ -69,9 +69,7 @@ func (r *executionRecorder) finishModel(response *chat.LLMResponse, duration tim
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if response.Message.Usage != nil {
-		addLLMUsage(&r.usage, response.Message.Usage)
-	}
+	r.usage.Add(response.Message.Usage)
 	if trackEvent && succeeded {
 		r.models = append(r.models, recordedModel{
 			alias:    llm.ResponseAlias(response),
@@ -152,13 +150,4 @@ func toolResultText(raw []byte) string {
 		return text
 	}
 	return string(raw)
-}
-
-func addLLMUsage(total *chat.Usage, usage *chat.Usage) {
-	total.Input += usage.Input
-	total.Output += usage.Output
-	total.Reasoning += usage.Reasoning
-	total.CacheRead += usage.CacheRead
-	total.CacheWrite += usage.CacheWrite
-	total.TotalTokens += usage.TotalTokens
 }

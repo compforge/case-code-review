@@ -137,6 +137,11 @@ ccr clean --test-sessions                   # 独立清理测试录制目录
 每个模型调用按原生 Session reference 计一次，再通过对应 Stage 的父子关系归入所属 Execution、Unit/Lane 和评审阶段。
 Operation 尚未落盘时，request/response 仍通过原生调用身份关联；成本列为未归属，并显示录制缺口。
 成本读取实际请求及响应记录，Review 2、辅助调用和没有 debrief 的中断运行都参与统计。
+Session 的 `usage.input`、`cache_read`、`cache_write` 分别保存 PiG 的三类输入，
+`prompt_tokens` 保存完整输入总量。读取早期 v2 记录时，缺少 `prompt_tokens` 表示原 `input`
+已含缓存读取，读端按旧口径还原分项。SessionView 的 `input_tokens` 对应普通输入。
+Viewer 的 Input、CLI 的输入总量以及 ATIF 的 prompt 统计都包含缓存读写各一次。
+
 Viewer 的 Review 总量与 Session 调用统计保留相同的 usage 口径；eval 的 comparison/replay 使用相同的请求身份，ATIF 的 metrics 保持完整 Session 边界。
 
 时间同时展示阶段经过时长和扣除直接子阶段区间并集后的自身时长，避免并行子任务相加超过父阶段。
@@ -263,8 +268,8 @@ Session 分为 Overview 与 Full Session 两个 tab，默认打开 Overview，�
 Full Session 以紧凑调用行展示摘要、耗时、input/output/cache 与重试 Attempt，使用小条形图比较 context
 大小，不按 token 数撑大卡片。录制顺序保留并行调用事实；按耗时或 context 排序时明确是诊断排序。
 从 Job 下钻时高亮对应 Execution，默认仍显示完整 Session，也可以显式筛选该 Execution 片段。
-Overview 统计始终属于完整 Session，每个原生调用仅计数一次。调用行的 input 为原生 Input + CacheWrite，cache read
-是 input 的子集；缺失 usage/duration 独立计数，不当作零。累计模型时间不等于 Review wall time。
+Overview 统计始终属于完整 Session，每个原生调用仅计数一次。调用行的 Input 显示完整的 prompt token 数，
+其中包含缓存读取与写入。缺失的 usage 和 duration 分别统计，不当作零。累计模型时间不等于 Review wall time。
 
 工具完成不代表批量子查询都成功。`search_code` 复用工具自身的 batch/outcome parser，分别呈现 hits、
 no_matches、scope_empty、scope_unknown、error、incomplete；无结果、作用域为空和读取失败不得混为一类。

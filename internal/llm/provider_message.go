@@ -66,9 +66,8 @@ func (e *endpoint) providerMessage(r *ai.AssistantMessage, arguments map[int]jso
 		model = e.cfg.Model
 	}
 	m := chat.Message{Role: chat.RoleAssistant, Timestamp: time.Now(), StopReason: chat.StopReason(r.StopReason), Metadata: map[string]any{"model": model}}
-	// CCR counts cache reads within input, while PiG splits both cache fields out.
 	if u := r.Usage; u.TotalTokens != 0 || u.Input != 0 || u.Output != 0 || u.CacheRead != 0 || u.CacheWrite != 0 {
-		m.Usage = &chat.Usage{Model: model, Provider: e.provider.ID(), Input: u.Input + u.CacheRead, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output, TotalTokens: u.TotalTokens}
+		m.Usage = &chat.Usage{Model: model, Provider: e.provider.ID(), Input: u.Input, CacheRead: u.CacheRead, CacheWrite: u.CacheWrite, Output: u.Output, TotalTokens: u.TotalTokens}
 		if u.Reasoning != nil {
 			m.Usage.Reasoning = *u.Reasoning
 		}

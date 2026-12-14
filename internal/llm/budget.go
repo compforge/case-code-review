@@ -81,7 +81,7 @@ func (c *BudgetModel) addUsage(usage *chat.Usage) {
 	if usage == nil {
 		return
 	}
-	tokens := usage.Input + usage.CacheWrite + usage.Output
+	tokens := usage.PromptTokens() + usage.Output
 	if tokens == 0 {
 		tokens = usage.TotalTokens
 	}

@@ -17,7 +17,7 @@ func EstimateContextTokens(ms []chat.AgentMessage) (usage chat.ContextUsage) {
 			continue
 		}
 		if u := wire.Usage; u != nil && wire.Role == chat.RoleAssistant && wire.StopReason != chat.StopReasonError && wire.StopReason != chat.StopReasonAborted {
-			if input := u.Input + u.CacheRead + u.CacheWrite; input > 0 {
+			if input := u.PromptTokens(); input > 0 {
 				usage.UsageTokens = input
 				usage.TrailingTokens = 0
 			}

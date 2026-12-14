@@ -43,7 +43,9 @@ func TestCompleteNativeSession(t *testing.T) {
 				foundFailed = item.Status == "failed" && item.Error == "temporary provider failure" && item.Usage == nil
 			}
 			if item.Ref.Attempt == 2 {
-				foundSuccess = item.Status == "completed" && item.Usage != nil && *item.Usage.InputTokens == 100 && item.Previous != ""
+				foundSuccess = item.Status == "completed" && item.Usage != nil && *item.Usage.InputTokens == 70 &&
+					*item.Usage.CacheReadInputTokens == 30 && *item.Usage.CacheWriteInputTokens == 20 &&
+					*item.Usage.TotalTokens == 130 && item.Previous != ""
 			}
 		}
 	}

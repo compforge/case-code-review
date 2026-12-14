@@ -1,5 +1,11 @@
 import { el, number, duration, details } from './ui.mjs';
 
+// SessionView carries the three disjoint PiG input counters.
+export function promptTokens(usage) {
+  if (usage?.input_tokens == null) return null;
+  return usage.input_tokens + (usage.cache_read_input_tokens ?? 0) + (usage.cache_write_input_tokens ?? 0);
+}
+
 // One implementation serves the full Session and the deduplicated Review.
 export function callStatistics(pages) {
   const result = { models: 0, tools: 0, usageKnown: 0, tokenKnown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, modelTimeKnown: 0, toolTimeKnown: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, modelTime: 0, toolTime: 0, issues: 0 };
@@ -16,7 +22,7 @@ export function callStatistics(pages) {
           for (const [field, key] of [['input', 'input_tokens'], ['output', 'output_tokens'], ['cacheRead', 'cache_read_input_tokens'], ['cacheWrite', 'cache_write_input_tokens']]) {
             if (item.usage[key] != null) {
               result.tokenKnown[field]++;
-              result[field] += item.usage[key] + (field === 'input' ? (item.usage.cache_write_input_tokens || 0) : 0);
+              result[field] += field === 'input' ? promptTokens(item.usage) : item.usage[key];
             }
           }
         }

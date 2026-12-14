@@ -404,7 +404,7 @@ func (a *Runner) Changes() []change.Change {
 }
 
 // TotalTokensUsed returns PromptTokens + CompletionTokens across all LLM calls.
-// For Anthropic, PromptTokens already includes cache read/write tokens.
+// PromptTokens includes ordinary input, cache reads and cache writes.
 func (a *Runner) TotalTokensUsed() int64 { return a.executor.TotalTokensUsed() }
 
 // TotalInputTokens returns the accumulated input/prompt tokens from all LLM calls.

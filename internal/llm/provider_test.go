@@ -131,7 +131,7 @@ func TestPiGOpenAIStreamArgumentsAndUsage(t *testing.T) {
 				t.Fatal(err)
 			}
 			usage := result.Message.Usage
-			if usage == nil || usage.TotalTokens != 10 || usage.Input != 7 || usage.CacheRead != 5 || usage.Output != 3 {
+			if usage == nil || usage.TotalTokens != 10 || usage.Input != 2 || usage.CacheRead != 5 || usage.PromptTokens() != 7 || usage.Output != 3 {
 				t.Fatalf("usage=%+v", usage)
 			}
 			calls := result.Message.ToolCalls()

@@ -242,7 +242,7 @@ data: {"type":"message_stop"}
 		t.Fatal(err)
 	}
 	usage := response.Message.Usage
-	if usage == nil || usage.Input != 5 || usage.CacheWrite != 4 || usage.CacheRead != 3 || usage.Output != 1 {
+	if usage == nil || usage.Input != 2 || usage.PromptTokens() != 9 || usage.CacheWrite != 4 || usage.CacheRead != 3 || usage.Output != 1 {
 		t.Fatalf("pinned provider usage = %+v", usage)
 	}
 	review.Finalize()

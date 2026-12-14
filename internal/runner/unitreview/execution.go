@@ -240,7 +240,7 @@ func (e *Executor) RecordUsage(usage *chat.Usage) {
 	if usage == nil {
 		return
 	}
-	atomic.AddInt64(&e.totalInputTokens, int64(usage.Input+usage.CacheWrite))
+	atomic.AddInt64(&e.totalInputTokens, int64(usage.PromptTokens()))
 	atomic.AddInt64(&e.totalOutputTokens, int64(usage.Output))
 	atomic.AddInt64(&e.totalCacheReadTokens, int64(usage.CacheRead))
 	atomic.AddInt64(&e.totalCacheWriteTokens, int64(usage.CacheWrite))
