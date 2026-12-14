@@ -31,7 +31,7 @@ func localGroups(ctx context.Context, ids []string, fs map[string]Fragment, edge
 	}
 	groups, n, related, err := mergeEdges(ctx, groups, edges, fs, fits, func(e Relation) bool {
 		return fs[e.FromFragment].Path == fs[e.ToFragment].Path && relationStrength(e, fs) < 2
-	})
+	}, nil)
 	if err != nil {
 		return nil, 0, nil, err
 	}
@@ -63,11 +63,20 @@ func localGroups(ctx context.Context, ids []string, fs map[string]Fragment, edge
 	// Grouping unbound fragments by category is a file-local fallback, not an
 	// invented dependency. Later file coalescing can reunite these Units with users.
 	for _, remaining := range [][]string{unattached, unknown} {
-		if len(remaining) > 0 {
-			groups = append(groups, remaining)
-			if len(remaining) > 1 {
-				decisions = append(decisions, Merge{Strategy: "unbound", FragmentIDs: remaining})
+		for len(remaining) > 0 {
+			n := 1
+			for n < len(remaining) && fits(remaining[:n+1]) {
+				n++
 			}
+			if n < len(remaining) {
+				blocked++
+			}
+			batch := remaining[:n:n]
+			groups = append(groups, batch)
+			if n > 1 {
+				decisions = append(decisions, Merge{Strategy: "unbound", FragmentIDs: batch})
+			}
+			remaining = remaining[n:]
 		}
 	}
 	return groups, blocked, decisions, nil

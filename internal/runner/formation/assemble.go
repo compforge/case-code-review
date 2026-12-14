@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 	"sort"
+	"strings"
 
 	cg "github.com/compforge/codegraph"
 	repokit "github.com/compforge/repokit/toolkit/go"
@@ -36,11 +37,15 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 		paths[ch.Path()] = true
 		selected = append(selected, ch)
 	}
-	// The count ceiling limits weak namespace packing. Evidenced relations and
-	// file-local packing continue within capacity even below this ceiling.
+	// An explicit tighter count allows larger communities. Changed lines
+	// and the token budget remain hard limits for every proposed merge.
 	maxUnits := len(paths)
+	maxFiles := maxGroupFiles
 	if config.MaxUnits > 0 {
 		maxUnits = min(maxUnits, config.MaxUnits)
+		if maxUnits < len(paths) {
+			maxFiles = len(paths)
+		}
 	}
 	// Keep the exact selection, including separate delete/add records at one path.
 	diff := config.Diff
@@ -60,7 +65,7 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 		}
 	}
 	result, err := grouping.Group(ctx, split.Fragments, before, after, grouping.Options{
-		FileOnly: !config.CallChain, MaxUnits: maxUnits, MaxFiles: maxGroupFiles,
+		FileOnly: !config.CallChain, MaxUnits: maxUnits, MaxFiles: maxFiles, ComponentRoots: config.ComponentRoots,
 		MaxChangedLines: 300, MaxDiffSize: tokenLimit, DiffSize: llm.CountTokens,
 	})
 	if err != nil {
@@ -112,6 +117,23 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 		}
 		u := unit.NewRelatedUnit(fs)
 		u.Counts = formed.Counts
+		var entries []string
+		for _, id := range formed.Representatives {
+			f := byID[id]
+			elements := f.After
+			if len(elements) == 0 {
+				elements = f.Before
+			}
+			if len(elements) > 0 && elements[0].SymbolID != "" {
+				entries = append(entries, elements[0].SymbolID)
+				if len(entries) == 8 {
+					break
+				}
+			}
+		}
+		if len(entries) > 0 {
+			u.Clues = append(u.Clues, unit.Clue{Kind: unit.ClueDependency, Relation: unit.RelSelf, Text: "Community entry points: " + strings.Join(entries, ", ")})
+		}
 		u.Grouping = formed.Relations
 		u.Boundaries = formed.Boundaries
 		u.DiffTokens = formed.DiffSize

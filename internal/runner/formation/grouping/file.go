@@ -10,7 +10,7 @@ import (
 // coalesceFiles packs local context even below the count ceiling. Prefer nearby
 // declarations over hash order when capacity cannot accommodate the whole file.
 // These are file-locality decisions, not invented semantic dependencies.
-func coalesceFiles(ctx context.Context, groups [][]string, fs map[string]Fragment, fits func([]string) bool) ([][]string, int, []Merge, error) {
+func coalesceFiles(ctx context.Context, groups [][]string, fs map[string]Fragment, centers map[string]string, fits func([]string) bool) ([][]string, int, []Merge, error) {
 	type candidate struct{ i, j, distance int }
 	blocked := 0
 	var decisions []Merge
@@ -21,6 +21,10 @@ func coalesceFiles(ctx context.Context, groups [][]string, fs map[string]Fragmen
 				return nil, 0, nil, err
 			}
 			for j := i + 1; j < len(groups); j++ {
+				a, b := centerOf(groups[i], centers), centerOf(groups[j], centers)
+				if a != "" && b != "" && a != b {
+					continue
+				}
 				distance, same := groupFileDistance(groups[i], groups[j], fs)
 				if same {
 					candidates = append(candidates, candidate{i, j, distance})

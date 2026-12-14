@@ -25,49 +25,48 @@ func relationStrength(e Relation, fs map[string]Fragment) int {
 	return 1
 }
 
-// mergeEdges exhausts supported semantic relationships within capacity limits.
-// Unit count is an upper bound for fallback packing, not a semantic stopping rule.
-func mergeEdges(ctx context.Context, groups [][]string, edges []Relation, fs map[string]Fragment, fits func([]string) bool, accept func(Relation) bool) ([][]string, int, []Merge, error) {
+// Only imports may be shared. They never participate in semantic merges,
+// so a direct lookup suffices for every eligible endpoint.
+func mergeEdges(ctx context.Context, groups [][]string, edges []Relation, fs map[string]Fragment, fits func([]string) bool, accept func(Relation) bool, centers map[string]string) ([][]string, int, []Merge, error) {
+	owner := map[string]int{}
+	for i, g := range groups {
+		for _, id := range g {
+			owner[id] = i
+		}
+	}
 	blocked := 0
 	var decisions []Merge
 	for _, e := range edges {
-		if !accept(e) {
+		if err := ctx.Err(); err != nil {
+			return nil, 0, nil, err
+		}
+		i, ok := owner[e.FromFragment]
+		j, found := owner[e.ToFragment]
+		if !ok || !found || i == j || !accept(e) {
 			continue
 		}
-		for {
-			if err := ctx.Err(); err != nil {
-				return nil, 0, nil, err
-			}
-			merged := false
-		pairs:
-			for i := 0; i < len(groups); i++ {
-				for j := i + 1; j < len(groups); j++ {
-					related := slices.Contains(groups[i], e.FromFragment) && slices.Contains(groups[j], e.ToFragment) || slices.Contains(groups[j], e.FromFragment) && slices.Contains(groups[i], e.ToFragment)
-					if !related {
-						continue
-					}
-					ids := union(groups[i], groups[j])
-					if !fits(ids) {
-						blocked++
-						continue
-					}
-					reason := "calls"
-					if relationStrength(e, fs) == 0 {
-						reason = "contains"
-					}
-					decisions = append(decisions, Merge{Strategy: reason, FragmentIDs: ids})
-					groups[i] = ids
-					groups = append(groups[:j], groups[j+1:]...)
-					merged = true
-					break pairs
-				}
-			}
-			if !merged {
-				break
-			}
+		if centers != nil && centerOf(groups[i], centers) != "" && centerOf(groups[j], centers) != "" {
+			continue
 		}
+		if i > j {
+			i, j = j, i
+		}
+		ids := union(groups[i], groups[j])
+		if !fits(ids) {
+			blocked++
+			continue
+		}
+		reason := string(e.Link.Kind)
+		if relationStrength(e, fs) == 0 {
+			reason = "contains"
+		}
+		decisions = append(decisions, Merge{Strategy: reason, FragmentIDs: ids})
+		for _, id := range groups[j] {
+			owner[id] = i
+		}
+		groups[i], groups[j] = ids, nil
 	}
-	return groups, blocked, decisions, nil
+	return slices.DeleteFunc(groups, func(g []string) bool { return g == nil }), blocked, decisions, nil
 }
 
 func union(a, b []string) []string { return uniqueIDs(append(append([]string(nil), a...), b...)) }

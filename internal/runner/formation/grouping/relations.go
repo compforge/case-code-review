@@ -86,11 +86,24 @@ func relations(ctx context.Context, fs []Fragment, graphs [2]localGraph) ([]Rela
 	return out, nil
 }
 
+// When only one more change fits, prefer an edited call or type contract
+// over an incidental read. This priority never changes Leiden edge weights.
+func callOrHierarchy(kind cg.RelationKind) bool {
+	switch kind {
+	case cg.Calls, cg.Extends, cg.Implements, cg.Overrides:
+		return true
+	}
+	return false
+}
+
 func orderRelations(out []Relation, byID map[string]Fragment) {
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if x, y := relationStrength(a, byID), relationStrength(b, byID); x != y {
 			return x < y
+		}
+		if x, y := callOrHierarchy(a.Link.Kind), callOrHierarchy(b.Link.Kind); x != y {
+			return x
 		}
 		if a.Link.Touched != b.Link.Touched {
 			return a.Link.Touched
@@ -130,7 +143,7 @@ type dependency struct {
 	site           *cg.Location
 }
 
-// +spec=Only relationships between edited declarations or their bindings justify a merge. File reachability alone cannot connect two edits.
+// +spec=Only edited declarations or their bindings can supply Symbol evidence. A coarser packing decision cannot create a Symbol relationship.
 // +link=component://docs/unit-model.md
 func queryEvidence(ctx context.Context, g *cg.Graph, owners map[string][]int) ([]dependency, map[string][]cg.Relation, error) {
 	params := map[string]any{"ids": slices.Sorted(maps.Keys(owners))}

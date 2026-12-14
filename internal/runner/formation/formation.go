@@ -17,11 +17,12 @@ import (
 // Config supplies the rules and knowledge sources needed to form Units. The
 // zero value keeps relation grouping off and uses default cross-file merge budgets.
 type Config struct {
-	Context   context.Context
-	MaxUnits  int
-	OnStep    func(context.Context, GroupingStep)
-	OnGrouped func(GroupingReport)
-	RepoDir   string
+	Context        context.Context
+	MaxUnits       int
+	ComponentRoots map[string]string
+	OnStep         func(context.Context, GroupingStep)
+	OnGrouped      func(GroupingReport)
+	RepoDir        string
 	// Exclude runs before splitting and counting selected files.
 	Exclude         func(change.Change) bool
 	Changes         []change.Change
@@ -51,7 +52,7 @@ func Form(config Config) ([]unit.Unit, error) {
 		return nil, err
 	}
 	for i := range units {
-		units[i].Clues = findClues(units[i], config.Finders, config.CostlyFinders)
+		units[i].Clues = append(findClues(units[i], config.Finders, config.CostlyFinders), units[i].Clues...)
 		u := &units[i]
 		u.Clues = append(u.Clues, dependencyClues(u.Grouping, unit.RelSelf)...)
 		u.Clues = append(u.Clues, dependencyClues(u.Boundaries, unit.RelUsed)...)

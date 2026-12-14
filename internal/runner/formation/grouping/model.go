@@ -14,23 +14,25 @@ type Relation = unit.GroupingEvidence
 
 // Unit is a set of references to Fragments, with reasons for grouping and cuts.
 type Unit struct {
-	Counts         repokit.ElementCounts `json:"counts"`
-	ID             string                `json:"id"`
-	FragmentIDs    []string              `json:"fragment_ids"`
-	Paths          []string              `json:"paths"`
-	Relations      []Relation            `json:"relations,omitempty"`
-	Boundaries     []Relation            `json:"boundaries,omitempty"`
-	DiffSize       int                   `json:"diff_size"`
-	BudgetExceeded bool                  `json:"budget_exceeded"`
+	Counts          repokit.ElementCounts `json:"counts"`
+	ID              string                `json:"id"`
+	Representatives []string              `json:"representatives,omitempty"`
+	FragmentIDs     []string              `json:"fragment_ids"`
+	Paths           []string              `json:"paths"`
+	Relations       []Relation            `json:"relations,omitempty"`
+	Boundaries      []Relation            `json:"boundaries,omitempty"`
+	DiffSize        int                   `json:"diff_size"`
+	BudgetExceeded  bool                  `json:"budget_exceeded"`
 }
 
 // Options controls grouping, not execution. Zero size limits use defaults;
 // MaxUnits is a soft upper bound, never a stopping rule for semantic merges.
-// A positive bound enables file packing and, if still over the bound, namespace
-// packing. Zero leaves unrelated file/namespace groups separate.
+// A positive bound enables file packing and progressively coarser projections.
+// ComponentRoots maps selected paths to their known repository-relative roots.
 // DiffSize defaults to UTF-8 bytes and may
 // be supplied by a consumer with a different context accounting unit.
 type Options struct {
+	ComponentRoots  map[string]string
 	FileOnly        bool
 	MaxUnits        int
 	MaxFiles        int

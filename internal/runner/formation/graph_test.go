@@ -130,7 +130,7 @@ func TestGraphFormationPartitionsLargeGraphDeterministically(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(us) < (24+maxGroupFiles-1)/maxGroupFiles || len(us) >= 24 {
+	if len(us) <= 1 || len(us) >= 24 {
 		t.Fatalf("expected bounded grouping of the caller/callee chain, got %d", len(us))
 	}
 	covered := map[string]bool{}
@@ -142,7 +142,7 @@ func TestGraphFormationPartitionsLargeGraphDeterministically(t *testing.T) {
 		if len(u.Clues) > 9 {
 			t.Fatalf("unbounded cut context: %d", len(u.Clues))
 		}
-		if len(u.Paths()) > maxGroupFiles || llm.CountTokens(u.Diff()) > 300 {
+		if llm.CountTokens(u.Diff()) > 300 || u.BudgetExceeded {
 			t.Fatalf("budget exceeded: %+v", u)
 		}
 		for _, f := range u.Fragments {
