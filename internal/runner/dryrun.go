@@ -10,7 +10,7 @@ import (
 	"github.com/qiankunli/case-code-review/internal/runner/feature"
 	"github.com/qiankunli/case-code-review/internal/runner/formation"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
-	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
+
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
@@ -22,6 +22,7 @@ type UnitContext struct {
 	InputMessages          []chat.Message     `json:"input_messages"`
 	ProjectedMessages      []chat.Message     `json:"projected_messages"`
 	Artifacts              []ArtifactRef      `json:"artifacts"`
+	MessageCosts           []chat.MessageCost `json:"message_costs"`
 	ContextItems           []chat.ContextItem `json:"context_items"`
 	EstimatedMessageTokens int                `json:"estimated_message_tokens"`
 	CompactionRequired     bool               `json:"compaction_required"`
@@ -42,7 +43,7 @@ type UnitContext struct {
 	Rules          string                  `json:"rules,omitempty"`           // path-glob rule.json + function-level @rule
 	SeeAlso        string                  `json:"see_also,omitempty"`        // curated @link pointers
 	ProjectContext string                  `json:"project_context,omitempty"` // changed manifest/lock pointers from the same Component
-	SourcePreloads []string                `json:"source_preloads,omitempty"` // descriptors, not content: own source + related bodies
+	SourcePreloads []string                `json:"source_preloads,omitempty"` // actual target preload outcomes
 	UsageSites     string                  `json:"usage_sites,omitempty"`     // CodeGraph reference sites of the changed symbols
 }
 
@@ -100,7 +101,11 @@ func (a *Runner) DryRun(ctx context.Context) (*Preview, []UnitContext, string, e
 		for _, artifact := range artifacts {
 			refs = append(refs, ArtifactRef{ID: artifact.ID(), Kind: artifact.Kind()})
 		}
-		tokens := memory.EstimateTotal(view)
+		projection := chat.RenderProjection(view)
+		tokens := 0
+		for _, cost := range projection.Costs {
+			tokens += cost.EstimatedTokens
+		}
 		var unexecuted []string
 		if a.features.Enabled(feature.Plan) && a.args.Template.PlanTask != nil {
 			unexecuted = append(unexecuted, "plan")
@@ -111,8 +116,8 @@ func (a *Runner) DryRun(ctx context.Context) (*Preview, []UnitContext, string, e
 		}
 
 		out = append(out, UnitContext{
-			InputMessages: chat.ToMessages(messages), ProjectedMessages: chat.ToMessages(view), Artifacts: refs,
-			ContextItems: chat.CollectContextItems(view), EstimatedMessageTokens: tokens, CompactionRequired: requiresCompaction, Unexecuted: unexecuted,
+			InputMessages: chat.ToMessages(messages), ProjectedMessages: projection.Messages, Artifacts: refs,
+			ContextItems: projection.Items, MessageCosts: projection.Costs, EstimatedMessageTokens: tokens, CompactionRequired: requiresCompaction, Unexecuted: unexecuted,
 			ID:       u.ID,
 			Grouping: u.Grouping, Boundaries: u.Boundaries, Targets: u.Targets(), DiffTokens: u.DiffTokens, BudgetExceeded: u.BudgetExceeded,
 			Path:           u.Path(),
@@ -124,7 +129,7 @@ func (a *Runner) DryRun(ctx context.Context) (*Preview, []UnitContext, string, e
 			Rules:          input.rules,
 			SeeAlso:        input.seeAlso,
 			ProjectContext: input.projectContext,
-			SourcePreloads: a.describePreloadedSources(u),
+			SourcePreloads: input.outcomes,
 			UsageSites:     input.usageSites,
 		})
 	}

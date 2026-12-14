@@ -41,6 +41,20 @@ func TestExecutionArtifactRegistrationAndContinuation(t *testing.T) {
 	if len(requests) != 2 {
 		t.Fatalf("requests=%d", len(requests))
 	}
+	for _, req := range requests {
+		if len(req.PiMessages) != len(req.Messages) {
+			t.Fatalf("native=%d journal=%d", len(req.PiMessages), len(req.Messages))
+		}
+		for i, m := range req.Messages {
+			role := string(m.Role)
+			if m.Role == chat.RoleTool {
+				role = "toolResult"
+			}
+			if req.PiMessages[i].MessageRole() != role {
+				t.Fatalf("native message %d got %s, expected %s", i, req.PiMessages[i].MessageRole(), role)
+			}
+		}
+	}
 	text := requestText(requests[1])
 	if strings.Count(text, "1|first") != 1 || strings.Count(text, "2|second") != 1 {
 		t.Fatalf("source projection: %s", text)

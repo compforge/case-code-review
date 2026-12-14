@@ -35,34 +35,35 @@ PiG 负责消息轮次、工具调度和事件分发。CCR 在 [Run](../internal
 
 | PiG 接口 | CCR 的处理 |
 |---|---|
-| `InitialState`、`PromptMessages` | 恢复之前已提交的消息，追加本次任务的输入。 |
-| `PrepareRequest` | 检查剩余预算，注入阶段提示。压缩成功后调用 `SetMessages` 替换历史，保留工具声明。 |
-| `StreamFn` | 立即返回事件流，转发选中端点的增量。用量记录和参数规范化完成后再转发终态。 |
+| `InitialState`、`PromptMessages` | 按原顺序逐条恢复已提交的消息，追加本次任务的输入。 |
+| `PrepareRequest` | 检查剩余时间，注入阶段提示，并同步上一轮已提交的历史。 |
+| `TransformContext` | 用当前可见证据去重，生成本次请求的材料视图和文件清单。 |
+| `ConvertToLlm` | 配对工具调用与回执，同时生成 PiG AI 消息和用于记录、估算的 CCR 视图。 |
+| `StreamFn` | 按包含工具 schema 的输入估算检查窗口。压缩成功后替换历史并重新投影。路由选定端点后恢复对应签名，再转发流式结果。 |
 | `BeforeToolCallHooks` | 检查原始工具参数是否完整，阻止截断参数被 JSON 修复后执行。 |
 | `FinishTurn` | 等待整批工具结果返回，核对调用与回执的配对。只要有已接受的终态提交，就结束循环。 |
 | `OnMessagePersist`、`AfterEvent` | 记录实际进入对话的消息和执行事件。通过 `Steer` 排队的提醒只有在被消费后才进入历史。 |
 
-下一次 Lane 执行按 PiG 的消息顺序恢复已接受的回合，保留 assistant 消息关联的原始响应和回执。
-失败产生的临时错误消息只用于诊断。
+每条输入独占一个 PiG 历史位置，`ccr.diff`、`ccr.file` 等 Custom 消息各自携带一份类型化输入。
+本轮新增的 assistant 和 tool result 由 PiG 排序。CCR 按 PiG 消息身份关联原始响应和已解码的回执，
+整批配对成功后才提交。跨轮复用 tool call ID 不会覆盖上一轮回执。失败产生的临时消息只用于诊断。
+下一次 Lane 执行从 CCR checkpoint 恢复已接受的消息，恢复过程不会重新发布输入事件。
 
 ## 消息与上下文
 
 ### 从材料到模型请求
 
-领域消息实现 `transcript.AgentMessage`，保留文件、来源、范围、优先级和可重取性等语义。
-`AgentMessage` 是 Harness 唯一的消息生命周期契约：普通 prompt 使用 `transcript.Message`；
-可识别的工具结果（例如 `read_files`）会重新提升为 `File` / `FileBatch`，因此后续压缩始终从 typed message
-视角出发。调用模型前通过 `ToMessage()` 投影成 CCR 模型消息，provider 协议序列化由 PiG AI 负责：
+CCR 领域消息实现 `transcript.AgentMessage`，保存来源、范围、优先级和可重取性。
+`read_files` 的回执可以恢复成 `File` 或 `FileBatch`。Harness 投影时由消息的 `ToMessage()`
+呈现当前内容，PiG AI 负责 provider 协议序列化。
 
 ```text
-transcript.Message / msg.File / msg.Diff / msg.SearchResult
-   ── context lifecycle / ToMessage ──▶ transcript.Message ── PiG AI ──▶ provider API
+PiG AgentMessage → TransformContext → ConvertToLlm → PiG AI messages → StreamFn → provider
+                                          └─ CCR 视图 → Session、预算和端点签名
 ```
 
-Harness 接收完整的评审消息。CCR 在首次模型调用前可以按重要性将可重新读取的预加载材料缩为 outline 或 reference。进入工具循环后，按历史区间生成 checkpoint。领域消息的 `ToMessage()` 负责呈现已经选择的表示。
-可识别消息同时按当前投影暴露 CCR `ContextItem`，所以轨迹看到的是模型实际收到的
-`source / outline / reference`，而不是消息未经压缩时的原始档位。
-Harness 接收的始终是完整消息；只有 ContextManager 判断需要压缩时才产生投影副本。
+首次调用前可以按重要性将可重新读取的材料缩为 outline 或 reference。进入工具循环后，按历史区间
+生成 checkpoint。轨迹通过 `ContextItem` 关联[实际发出的材料和消息成本](observability.md)。
 每个 domain message 的 `Raw()` 返回独立全本视图，不会清除或修改当前投影；Harness 负责 raw/current
 投影生命周期。
 文件内容不是“碰巧放在一段字符串里的文本”。保留类型后，
@@ -137,7 +138,7 @@ Artifact 提供材料和
 
 Harness 在 PiG 的 `StreamFn` 中调用 `contextManager.Project`。执行和 dry-run 共用 `ProjectContext`。阈值为上下文窗口的约 80%，由 CCR 按已组装的请求估算，包含 system、工具 schema 与投影后的消息。预算预览和摘要子请求可以重复投影，只有会话模型调用中的源码可以抑制后续重复读取。
 
-当达到阈值或 provider 报告 overflow 时，`compactor.ZoneCompactor` 选择历史段。当前任务、它声明的主 diff、system 消息和最近的完整 assistant/tool 轮次受到保护。新任务开始后，已完成任务的材料可以进入历史。首次调用前启用 `file_evict` 时，优先缩减可重新读取的低优先级预加载。其余情况下，CCR 将可替换的历史区间交给 `transcript/memory` 的摘要实现，并把返回的半开区间映射回原始历史。
+当达到阈值或 provider 报告 overflow 时，`compactor.ZoneCompactor` 选择历史段。当前任务、主 diff、适用规则、契约、system 消息和最近的完整 assistant/tool 轮次受到保护。新任务开始后，已完成任务的材料可以进入历史。首次调用前启用 `file_evict` 时，优先缩减可重新读取的低优先级预加载。其余情况下，CCR 将可替换的历史区间交给 `transcript/memory` 的摘要实现，并把返回的半开区间映射回原始历史。
 
 ZoneCompactor 在生成候选前校验工具配对，Harness 负责提交。摘要请求只对待替换区间之前的前缀做投影，再附上该区间的原文。即使文件去重改变消息数量，摘要也保留任务与必要 diff。已接受的摘要可随原始材料恢复。遇到硬窗口限制或 overflow 且没有可缩减的历史时，CCR 将预算不足报告为 truncated。
 

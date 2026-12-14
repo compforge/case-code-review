@@ -52,6 +52,7 @@ type EventData struct {
 	ToolResult     *chat.ToolResult         `json:"tool_result,omitempty"`
 	IsError        bool                     `json:"is_error,omitempty"`
 	Error          string                   `json:"error,omitempty"`
+	MessageCosts   []chat.MessageCost       `json:"message_costs,omitempty"`
 	ContextItems   []chat.ContextItem       `json:"context_items,omitempty"`
 	Compaction     *chat.CompactionInfo     `json:"compaction,omitempty"`
 	Summary        *chat.RunSummary         `json:"summary,omitempty"`
@@ -225,7 +226,7 @@ func (r *Run) Record(e chat.Event) error {
 	case chat.EventToolQueued, chat.EventToolInvokeStart, chat.EventToolInvokeEnd, chat.EventContextPrepareStart, chat.EventContextPrepareEnd:
 		return nil
 	}
-	data := EventData{ModelCall: e.ModelCall, ModelRequest: e.ModelRequest, ModelAttempt: e.ModelAttempt, Tool: e.Tool, ToolID: e.ToolID, Args: e.Args, ToolResult: e.ToolResult, IsError: e.IsError, Compaction: e.Compaction, ContextItems: e.ContextItems, LengthRecovery: e.LengthRecovery, Summary: e.Summary, TurnIndex: e.TurnIndex}
+	data := EventData{ModelCall: e.ModelCall, ModelRequest: e.ModelRequest, ModelAttempt: e.ModelAttempt, Tool: e.Tool, ToolID: e.ToolID, Args: e.Args, ToolResult: e.ToolResult, IsError: e.IsError, Compaction: e.Compaction, ContextItems: e.ContextItems, MessageCosts: e.MessageCosts, LengthRecovery: e.LengthRecovery, Summary: e.Summary, TurnIndex: e.TurnIndex}
 	if e.Err != nil {
 		data.Error = e.Err.Error()
 	}

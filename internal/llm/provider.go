@@ -26,7 +26,7 @@ func (e *endpoint) Generate(ctx context.Context, request chat.LLMRequest, progre
 	if request.Config != nil {
 		cfg = *request.Config
 	}
-	transcript, options, err := e.request(request.Messages, request.Tools, cfg)
+	transcript, options, err := e.request(request, cfg)
 	if err != nil {
 		return nil, err
 	}

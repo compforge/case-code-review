@@ -47,7 +47,7 @@ type Debrief struct {
 	// SourcePreloads, these files may only be pointers available for on-demand reads.
 	ContextPaths map[string][]string
 	// SourcePreloads records each attempted preload's fate: "whole <path>",
-	// "ranged <path>", "budget_miss <path>", "dropped <label>".
+	// "ranged <path>:<start>-<end>", "diff only <path>", "unreadable <path>".
 	SourcePreloads []string
 	// InitialOutlineAttempts records bounded initial-navigation attempts,
 	// including fallback reasons that admitted context cannot reveal.

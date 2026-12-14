@@ -25,7 +25,9 @@ type piRun struct {
 	timing      *executionOperations
 	runID       string
 	usage       chat.Usage
-	accepted    map[*pi.AssistantMessage][]chat.AgentMessage
+	accepted    map[any]chat.AgentMessage
+	receipts    []*pi.ToolResultMessage
+	prepared    chat.Projection
 	materials   *msg.MaterialSet
 	summary     chat.RunSummary
 	executor    *chat.ModelExecutor
@@ -42,7 +44,7 @@ type piRun struct {
 func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runID string, state chat.AgentState, prompts []chat.AgentMessage) chat.Event {
 	r := &piRun{
 		Execution: e, timing: timing, runID: runID, usage: state.TotalUsage,
-		accepted:  make(map[*pi.AssistantMessage][]chat.AgentMessage),
+		accepted:  make(map[any]chat.AgentMessage),
 		materials: msg.NewMaterialSet(state.Artifacts),
 	}
 	r.summary = chat.RunSummary{
@@ -55,8 +57,8 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 		// Projections used for admission may be superseded by compaction.
 		// Only publish the view associated with this conversation attempt.
 		if ev.Type == chat.EventModelRequest && ev.Execution.ParentID == "" {
-			items := e.contextManager.observeRequest(*ev.Execution)
-			r.emit(chat.Event{Type: chat.EventContextProjected, Execution: ev.Execution, ContextItems: items})
+			e.contextManager.observeRequest(*ev.Execution)
+			r.emit(chat.Event{Type: chat.EventContextProjected, Execution: ev.Execution, ContextItems: r.prepared.Items, MessageCosts: r.prepared.Costs})
 		}
 		r.emit(ev)
 	})
@@ -76,6 +78,8 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 			MaxTurns:            e.spec.MaxTurns - r.summary.TurnCount,
 			ToolExecution:       pi.ToolModeSequential,
 			PrepareRequest:      r.prepare,
+			TransformContext:    r.transform,
+			ConvertToLlm:        r.convert,
 			FinishTurn:          r.finishTurn,
 			StreamFn:            r.stream,
 			BeforeToolCallHooks: []pi.BeforeToolCallHook{r.checkArguments},
@@ -159,38 +163,42 @@ func (r *piRun) observeMessages(messages ...chat.AgentMessage) {
 	}
 }
 
-// PiG owns the ordered conversation. A completed assistant message identifies
-// its typed response and receipts, including signatures PiG cannot represent.
-// Failed synthetic assistant messages have no accepted batch.
+// +spec=Each accepted message occupies one PiG history position. Keep provider signatures and decoded tool receipts by message identity, even when call IDs repeat across turns.
+// +link=component://docs/harness.md
 func (r *piRun) history() []chat.AgentMessage {
-	messages := r.agent.MessagesSnapshot()
-	history := make([]chat.AgentMessage, 0, len(messages))
-	for _, m := range messages {
-		if m.Assistant != nil {
-			history = append(history, r.accepted[m.Assistant]...)
-		} else if input, ok := m.Custom["messages"].([]chat.AgentMessage); ok {
-			history = append(history, input...)
+	return r.messages(r.agent.MessagesSnapshot())
+}
+
+func (r *piRun) messages(input []pi.AgentMessage) []chat.AgentMessage {
+	out := make([]chat.AgentMessage, 0, len(input))
+	for _, m := range input {
+		if typed, ok := m.Custom["message"].(chat.AgentMessage); ok {
+			out = append(out, typed)
+		} else if accepted, ok := r.accepted[m.Identity()]; ok {
+			out = append(out, accepted)
 		}
 	}
-	return history
+	return out
 }
 
 func reviewInputs(messages []chat.AgentMessage) []pi.AgentMessage {
-	if len(messages) == 0 {
-		return nil
+	out := make([]pi.AgentMessage, len(messages))
+	for i, m := range messages {
+		out[i] = reviewInput(m)
 	}
-	return []pi.AgentMessage{reviewInput(messages...)}
+	return out
 }
 
-// PiG admits prompts and steering through the same message_end lifecycle.
-// Custom inputs retain CCR's typed diff and file material until projection.
-func reviewInput(messages ...chat.AgentMessage) pi.AgentMessage {
-	return pi.AgentMessage{Custom: map[string]any{"role": "reviewInput", "messages": messages}}
+func reviewInput(message chat.AgentMessage) pi.AgentMessage {
+	return pi.AgentMessage{Custom: map[string]any{"role": "ccr." + chat.MaterialKind(message), "message": message}}
 }
 
 func (r *piRun) persist(message pi.AgentMessage) error {
-	if messages, ok := message.Custom["messages"].([]chat.AgentMessage); ok {
-		r.observeMessages(messages...)
+	if input, ok := message.Custom["message"].(chat.AgentMessage); ok {
+		r.observeMessages(input)
+	} else if message.ToolResult != nil {
+		// FinishTurn validates the entire batch before accepting any receipt.
+		r.receipts = append(r.receipts, message.ToolResult)
 	}
 	return nil
 }
@@ -210,12 +218,11 @@ func (r *piRun) prepare(ctx context.Context, req pi.PrepareRequestContext) (*pi.
 		return nil, err
 	}
 	if len(extra) > 0 {
-		r.agent.SetMessages(append(r.agent.Messages(), reviewInput(extra...)))
+		r.agent.SetMessages(append(r.agent.MessagesSnapshot(), reviewInputs(extra)...))
 		r.observeMessages(extra...)
 	}
-	// Keep PiG's tool declarations across turns. FinishTurn already committed
-	// the raw replies, and StreamFn projects those through CCR's input budget.
-	req.Context.Messages = toolDeclarations(req.Context.Messages)
+	// A compaction during dispatch may have replaced the previous turn's history.
+	req.Context.Messages = r.agent.MessagesSnapshot()
 	return &pi.AgentRequestUpdate{Context: &req.Context}, nil
 }
 
@@ -246,6 +253,9 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 			return nil, fmt.Errorf("PiG result %q does not match tool call %q", reply.ToolCallID, calls[i].ID)
 		}
 	}
+	if len(r.receipts) != len(calls) {
+		return nil, fmt.Errorf("PiG persisted %d receipts for %d calls", len(r.receipts), len(calls))
+	}
 	r.summary.TurnCount++
 	batch := []chat.AgentMessage{r.response}
 	trigger := chat.StopTriggerEndTurn
@@ -262,7 +272,11 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 		}
 		batch = append(batch, decodeToolMessage(calls[i], result))
 	}
-	r.accepted[turn.Message] = batch
+	r.accepted[turn.Message] = r.response
+	for i, key := range r.receipts {
+		r.accepted[key] = batch[i+1]
+	}
+	r.receipts = nil
 	r.observeMessages(batch...)
 	ev := chat.Event{Type: chat.EventModelResponse, Execution: &r.call, Message: r.response}
 	action := pi.AgentTurnEnd

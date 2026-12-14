@@ -109,7 +109,7 @@ func TestLoadDefault_PlaceholdersPresent(t *testing.T) {
 		placeholder string
 	}{
 		{"MainTask user has Unit paths", tpl.MainTask.Messages[1].Content, "{{unit_paths}}"},
-		{"MainTask user has Unit links", tpl.MainTask.Messages[1].Content, "{{unit_dependencies}}"},
+		{"MainTask user requests independent Unit materials", tpl.MainTask.Messages[1].Content, "{{unit_materials}}"},
 		{"PlanTask user has Unit paths", tpl.PlanTask.Messages[1].Content, "{{unit_paths}}"},
 		{"PlanTask user has Unit links", tpl.PlanTask.Messages[1].Content, "{{unit_dependencies}}"},
 		{"MainTask user has diff", tpl.MainTask.Messages[1].Content, "{{diff}}"},

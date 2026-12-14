@@ -43,6 +43,7 @@ type ClueMessage struct {
 func NewClueMessage(clue unit.Clue) *ClueMessage {
 	return &ClueMessage{Clue: clue, timestamp: time.Now(), label: string(clue.Relation)}
 }
+func (d *ClueMessage) MaterialKind() string    { return string(d.Kind) }
 func (d *ClueMessage) GetTimestamp() time.Time { return d.timestamp }
 func (d *ClueMessage) MaterialArtifact() chat.Artifact {
 	if d.Text == "" {
@@ -126,7 +127,7 @@ func (d *ClueMessage) ContextItems() []chat.ContextItem {
 }
 
 func clueCodecOptions() []codec.Option {
-	return []codec.Option{codec.WithHandler[*ClueMessage, clueRecord]("ccr.clue.v1", clueCodec{}), codec.Type[ClueArtifact]("ccr.clue-artifact.v1")}
+	return []codec.Option{codec.WithHandler[*ClueMessage, clueRecord]("ccr.clue.v1", clueCodec{}), codec.Type[ClueArtifact]("ccr.clue-artifact.v1"), codec.Type[reviewSection]("ccr.review-section.v1")}
 }
 
 type clueRecord struct {

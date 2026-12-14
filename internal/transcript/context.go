@@ -20,6 +20,9 @@ type ContextKey struct {
 }
 
 type ContextItem struct {
+	StartLine int `json:"start_line,omitempty"`
+	EndLine   int `json:"end_line,omitempty"`
+	MessageNo int `json:"message_no,omitempty"`
 	ContextKey
 	Representation string `json:"representation"`
 	Reason         string `json:"reason,omitempty"`
@@ -103,12 +106,4 @@ func (change *HistoryReplacement) Apply(messages []AgentMessage) ([]AgentMessage
 		return nil, errors.New("invalid compaction bounds")
 	}
 	return slices.Concat(messages[:change.Start], change.Messages, messages[change.End:]), nil
-}
-func CollectContextItems(messages []AgentMessage) (items []ContextItem) {
-	for _, m := range messages {
-		if p, ok := m.(interface{ ContextItems() []ContextItem }); ok {
-			items = append(items, p.ContextItems()...)
-		}
-	}
-	return
 }

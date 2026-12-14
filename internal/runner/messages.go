@@ -21,172 +21,118 @@ import (
 
 const (
 	sourceNotPreloaded   = "(not preloaded — fetch what you need via read_files)"
-	unitSourcePointer    = "(provided as separate messages after this task — do NOT call read_files on those ranges again)"
-	relatedSourcePointer = "(provided as separate messages after this task)"
-	maxNeighborSources   = 6
+	unitSourcePointer    = "(see the attached file messages and visible ranges)"
+	relatedSourcePointer = "(see the navigation catalog; read_files supplies exact bodies)"
 	maxInitialOutlines   = 6
 	maxInitialReferences = 24
 	initialOutlineBudget = 12 * 1024
-
-	// Priority is relative within one Review 1 execution. Files containing the
-	// reviewed diff are primary evidence; statically selected neighbors are
-	// useful context; files discovered during the loop keep the default 0.
-	priorityRelatedSource = 10
-	priorityUnitSource    = 20
+	priorityUnitSource   = 20
 )
 
-// preloadReviewFiles reads the high-confidence source already implied by the
-// Unit. Every selected source enters Harness as a full-fidelity File; the File
-// itself chooses source, outline, or path when ContextManager projects it.
-func (a *Runner) preloadReviewFiles(
-	ctx context.Context,
-	u unit.Unit,
-) (own, related []*msg.File, outcomes []string) {
-	if a.reviewSourceReader() == nil {
-		return nil, nil, nil
+// +spec=Preload only current owners and uncovered current edits. A baseline coordinate never selects current source. The full Unit diff remains required.
+// +link=component://docs/unit-model.md
+func (a *Runner) preloadReviewFiles(ctx context.Context, u unit.Unit) (own []*msg.File, outcomes []string) {
+	reader := a.reviewSourceReader()
+	if reader == nil {
+		return nil, nil
 	}
-
-	symbols := symbolsByPath(u)
-	for _, filePath := range u.Paths() {
-		files, outcome := a.preloadPath(ctx, filePath, symbols[filePath], true, "code under review")
-		for _, file := range files {
-			file.ConfigureContext("unit", strings.Join(symbols[filePath], ", ")).
-				ConfigurePriority(priorityUnitSource)
-		}
-		own = append(own, files...)
-		if outcome != "" {
-			outcomes = append(outcomes, outcome)
+	byPath := make(map[string][]unit.Fragment)
+	for _, f := range u.Fragments {
+		if f.Status != "deleted" {
+			byPath[f.Path] = append(byPath[f.Path], f)
 		}
 	}
-
-	for _, clue := range a.relatedSourceClues(u) {
-		filePath, _, _ := language.SplitSymbolID(clue.Ref)
-		label := "related " + string(clue.Relation) + " " + clue.Ref
-		files, outcome := a.preloadPath(ctx, filePath, []string{clue.Ref}, false, label)
-		for _, file := range files {
-			file.ConfigureContext(string(clue.Relation), clue.Ref).
-				ConfigurePriority(priorityRelatedSource)
-		}
-		related = append(related, files...)
-		if outcome != "" {
-			outcomes = append(outcomes, outcome)
-		}
-	}
-	return own, related, outcomes
-}
-
-func symbolsByPath(u unit.Unit) map[string][]string {
-	out := make(map[string][]string)
-	for _, fragment := range u.Fragments {
-		out[fragment.Path] = append(out[fragment.Path], fragment.Symbols...)
-	}
-	return out
-}
-
-// relatedSourceClues selects a bounded set of already-known call neighbors.
-// Only functions outside the Unit are useful as extra source context.
-func (a *Runner) relatedSourceClues(u unit.Unit) []unit.Clue {
-	if !a.features.Enabled(feature.NeighborSource) {
-		return nil
-	}
-	own := make(map[string]bool)
-	for _, filePath := range u.Paths() {
-		own[filePath] = true
-	}
-	seen := make(map[string]bool)
-	var out []unit.Clue
-	for _, clue := range u.Clues {
-		if clue.Snapshot != "" || (clue.Relation != unit.RelCaller && clue.Relation != unit.RelCallee) {
+	for _, name := range u.Paths() {
+		fragments := byPath[name]
+		spans, whole := targetSpans(fragments)
+		if !whole && len(spans) == 0 {
+			outcomes = append(outcomes, "diff only "+name)
 			continue
 		}
-		filePath, _, ok := language.SplitSymbolID(clue.Ref)
-		if !ok || own[filePath] || seen[clue.Ref] {
+		content, err := reader.Read(ctx, name)
+		if err != nil {
+			outcomes = append(outcomes, "unreadable "+name)
 			continue
 		}
-		seen[clue.Ref] = true
-		out = append(out, clue)
-		if len(out) >= maxNeighborSources {
-			break
+		lines := strings.Split(strings.TrimSuffix(content, "\n"), "\n")
+		total := len(lines)
+		// Tiny files cost little and often supply useful imports and declarations.
+		small := total <= 40 && len(content) <= 4096
+		if whole || small || !a.features.Enabled(feature.RangedPreload) || spans[0].Start < 1 || spans[len(spans)-1].End > total {
+			spans = []language.Span{{Start: 1, End: total}}
+		}
+		outline, _ := a.sourceAnalyzer().FileOutline(ctx, language.Source{Path: name, Content: content})
+		for _, span := range spans {
+			var b strings.Builder
+			fmt.Fprintf(&b, "File: %s (Total lines: %d)\n", name, total)
+			if span.Start == 1 && span.End == total {
+				outcomes = append(outcomes, "whole "+name)
+			} else {
+				fmt.Fprintf(&b, "LINE_RANGE: %d-%d\n", span.Start, span.End)
+				outcomes = append(outcomes, fmt.Sprintf("ranged %s:%d-%d", name, span.Start, span.End))
+			}
+			for n := span.Start; n <= span.End; n++ {
+				fmt.Fprintf(&b, "%d|%s\n", n, lines[n-1])
+			}
+			var refs []string
+			for _, f := range fragments {
+				for _, owner := range f.After {
+					if owner.SymbolID != "" && owner.Span.Start <= span.End && owner.Span.End >= span.Start {
+						refs = append(refs, owner.SymbolID)
+					}
+				}
+			}
+			structure, owners := outline.RangeContext(span.Start, span.End)
+			label := "code under review"
+			if len(owners) > 0 {
+				label += " — owner: " + strings.Join(owners, ", ")
+			}
+			file := msg.NewFile(name, span.Start, span.End, total, strings.TrimSuffix(b.String(), "\n")).
+				ConfigurePresentation(label, structure).
+				ConfigureContext("unit", strings.Join(refs, ", ")).ConfigurePriority(priorityUnitSource)
+			own = append(own, file)
 		}
 	}
-	return out
+	return own, outcomes
 }
 
-// preloadPath mirrors read_files's numbered-line format. Own source carries the
-// whole file; related source carries only the named function bodies.
-func (a *Runner) preloadPath(
-	ctx context.Context,
-	filePath string,
-	symbols []string,
-	whole bool,
-	label string,
-) (files []*msg.File, outcome string) {
-	content, err := a.reviewSourceReader().Read(ctx, filePath)
-	if err != nil {
-		return nil, "unreadable " + filePath
-	}
-	lines := strings.Split(strings.TrimRight(content, "\n"), "\n")
-	outline, _ := a.sourceAnalyzer().FileOutline(ctx, language.Source{Path: filePath, Content: content})
-
-	if whole {
-		var b strings.Builder
-		fmt.Fprintf(&b, "File: %s (Total lines: %d)\n", filePath, len(lines))
-		for i, line := range lines {
-			fmt.Fprintf(&b, "%d|%s\n", i+1, line)
+// Missing positions in an unbound target require the whole file. A deletion
+// with no current owner already has its evidence in the baseline diff.
+func targetSpans(fragments []unit.Fragment) (spans []language.Span, whole bool) {
+	for _, f := range fragments {
+		edits := f.ChangedSpans(false)
+		if len(f.After) == 0 && len(edits) == 0 && f.Deletions == 0 && len(f.Before) == 0 {
+			return nil, true
 		}
-		return []*msg.File{
-			msg.NewFile(filePath, 1, len(lines), len(lines), strings.TrimRight(b.String(), "\n")).
-				ConfigurePresentation(label, outline.Render()),
-		}, "whole " + filePath
+		for _, a := range f.After {
+			if (a.Path != "" && a.Path != f.Path) || a.Span.Start < 1 || a.Span.End < a.Span.Start {
+				return nil, true
+			}
+			spans = append(spans, a.Span)
+		}
+		spans = append(spans, edits...)
 	}
-
-	if len(symbols) > 0 {
-		files = a.preloadSpans(ctx, filePath, symbols, label, content, lines, outline)
-		if len(files) > 0 {
-			return files, "ranged " + filePath
+	sort.Slice(spans, func(i, j int) bool { return spans[i].Start < spans[j].Start })
+	merged := spans[:0]
+	for _, span := range spans {
+		if n := len(merged); n > 0 && span.Start <= merged[n-1].End+1 {
+			merged[n-1].End = max(merged[n-1].End, span.End)
+		} else {
+			merged = append(merged, span)
 		}
 	}
-	return nil, "dropped " + label
-}
-
-func (a *Runner) preloadSpans(
-	ctx context.Context,
-	filePath string,
-	symbols []string,
-	label, content string,
-	lines []string,
-	outline language.FileOutline,
-) []*msg.File {
-	var out []*msg.File
-	for _, symbol := range symbols {
-		definition, ok := a.sourceAnalyzer().DefinitionByID(
-			ctx, language.Source{Path: filePath, Content: content}, symbol,
-		)
-		start, end := definition.Span.Start, definition.Span.End
-		if !ok || start < 1 || end > len(lines) {
-			continue
-		}
-		var b strings.Builder
-		fmt.Fprintf(&b, "File: %s (Total lines: %d)\nLINE_RANGE: %d-%d\n", filePath, len(lines), start, end)
-		for i := start; i <= end; i++ {
-			fmt.Fprintf(&b, "%d|%s\n", i, lines[i-1])
-		}
-		out = append(out, msg.NewFile(
-			filePath, start, end, len(lines), strings.TrimRight(b.String(), "\n"),
-		).ConfigurePresentation(label, outline.RenderRange(start, end)))
-	}
-	return out
+	return merged, false
 }
 
 // assembleReviewMessages keeps [system, task] as a stable prefix and appends
 // every selected source range as a separate full-fidelity File message.
-func (a *Runner) assembleReviewMessages(build func(unitSlot, relatedSlot string) []chat.Message, own, related []*msg.File, initial []msg.FileContextEntry, materials ...chat.AgentMessage) []chat.AgentMessage {
+func (a *Runner) assembleReviewMessages(build func(unitSlot, relatedSlot string) []chat.Message, own []*msg.File, initial []msg.FileContextEntry, materials ...chat.AgentMessage) []chat.AgentMessage {
 	unitSlot := sourceNotPreloaded
 	if len(own) > 0 {
 		unitSlot = unitSourcePointer
 	}
 	relatedSlot := ""
-	if len(related) > 0 {
+	if len(initial) > 0 {
 		relatedSlot = relatedSourcePointer
 	}
 
@@ -205,27 +151,22 @@ func (a *Runner) assembleReviewMessages(build func(unitSlot, relatedSlot string)
 	for _, file := range own {
 		out = append(out, file)
 	}
-	for _, file := range related {
-		out = append(out, file)
-	}
 	return out
 }
 
 // initialFileContext turns statically known relationships into a bounded
-// navigation catalog. Unit source and resolved call-neighbor source remain
-// separate File messages; other related files receive an Outline when the language
-// boundary can provide one, otherwise a path-only reference.
+// navigation catalog. A signature locates a neighbor without claiming its body.
 func (a *Runner) initialFileContext(
 	ctx context.Context,
 	u unit.Unit,
 	usagePaths []string,
-	own, related []*msg.File,
+	own []*msg.File,
 ) ([]msg.FileContextEntry, []recording.InitialOutlineAttempt) {
 	if a.reviewSourceReader() == nil {
 		return nil, nil
 	}
 	source := make(map[string]bool)
-	for _, file := range append(append([]*msg.File(nil), own...), related...) {
+	for _, file := range own {
 		source[path.Clean(file.Path)] = true
 	}
 
@@ -241,6 +182,10 @@ func (a *Runner) initialFileContext(
 		candidates = append(candidates, candidate{path: filePath, reason: reason, ref: ref})
 	}
 	for _, clue := range u.Clues {
+		neighbor := clue.Relation == unit.RelCaller || clue.Relation == unit.RelCallee
+		if clue.Snapshot != "" || (neighbor && !a.features.Enabled(feature.NeighborSource)) {
+			continue
+		}
 		filePath := ""
 		if clue.Relation == unit.RelProject {
 			filePath = clue.Ref
@@ -291,7 +236,14 @@ func (a *Runner) initialFileContext(
 				entries = append(entries, entry)
 				continue
 			}
-			rendered := outline.Render()
+			var rendered string
+			if _, _, ok := language.SplitSymbolID(candidate.ref); ok {
+				if def, found := a.sourceAnalyzer().DefinitionByID(ctx, language.Source{Path: candidate.path, Content: content}, candidate.ref); found {
+					rendered = outline.RenderRange(def.Span.Start, def.Span.End)
+				}
+			} else {
+				rendered = outline.Render()
+			}
 			attempt.Bytes = len(rendered)
 			switch {
 			case rendered == "":
@@ -355,22 +307,6 @@ func (a *Runner) repositoryReferencePaths(u unit.Unit, limit int) []string {
 	out := make([]string, len(ranked))
 	for i := range ranked {
 		out[i] = ranked[i].path
-	}
-	return out
-}
-
-func (a *Runner) describePreloadedSources(u unit.Unit) []string {
-	symbols := symbolsByPath(u)
-	var out []string
-	for _, filePath := range u.Paths() {
-		if len(symbols[filePath]) > 0 {
-			out = append(out, filePath+" (whole; ranged fallback: "+strings.Join(symbols[filePath], ", ")+")")
-		} else {
-			out = append(out, filePath+" (whole)")
-		}
-	}
-	for _, clue := range a.relatedSourceClues(u) {
-		out = append(out, string(clue.Relation)+" "+clue.Ref+" (body)")
 	}
 	return out
 }

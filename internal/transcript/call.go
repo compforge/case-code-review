@@ -16,9 +16,12 @@ const (
 )
 
 type LLMRequest struct {
-	Messages []Message   `json:"messages"`
-	Tools    []ToolSpec  `json:"tools,omitempty"`
-	Config   *CallConfig `json:"config,omitempty"`
+	// PiMessages is the live PiG request after projection. Messages retains
+	// provider state for routing and is the only journal representation.
+	PiMessages []ai.Message `json:"-"`
+	Messages   []Message    `json:"messages"`
+	Tools      []ToolSpec   `json:"tools,omitempty"`
+	Config     *CallConfig  `json:"config,omitempty"`
 }
 
 type CallConfig struct {

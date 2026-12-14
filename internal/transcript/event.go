@@ -83,6 +83,7 @@ type Event struct {
 
 	Err            error
 	ContextItems   []ContextItem
+	MessageCosts   []MessageCost
 	Compaction     *CompactionInfo
 	Summary        *RunSummary
 	ModelCall      *ModelCallSettings

@@ -63,6 +63,8 @@ Plan 失败时记录错误并继续 R1。`--feature plan=off` 可显式跳过，
 
 `unit_paths` 列出每个目标路径一次。`unit_dependencies` 区分组内关系与跨组线索，详见
 [Unit 上下文](unit-model.md#23-为-unit-组织上下文)。Plan 直接读取合并后的 diff，R1 收到独立的 Diff 消息。
+默认模板的 `{{unit_materials}}` 启用[独立材料消息](unit-model.md#24-初始消息与按需工具)。
+自定义模板可继续使用内联字段。采用独立消息时应移除相同内容的内联占位符，避免重复。
 自定义模板的 `current_file_path` 也会展开为全部目标路径，每行一个。全仓 Scan 仍按文件处理。
 
 Runner 对每个目标路径独立解析 `rule.json`，沿用已有的优先级、匹配顺序和合并设置。

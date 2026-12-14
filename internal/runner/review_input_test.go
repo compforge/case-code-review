@@ -153,7 +153,11 @@ func TestUnitPlanAndReviewShareTargetsAndRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	main := chat.ToMessages(a.reviewMessages(u, input, planResult))[1].TextContent()
+	var parts []string
+	for _, m := range a.reviewMessages(u, input, planResult) {
+		parts = append(parts, m.TextContent())
+	}
+	main := strings.Join(parts, "\n")
 	for _, prompt := range []string{plan, main} {
 		for _, want := range []string{"<unit_paths>\na.go\nb.ts\nc.go\n</unit_paths>", "a.go, c.go\nverify locks", "b.ts\nverify wire type", "preserve the key", "Within this Unit\na.go::Start -> c.go::Save", "Across the Unit boundary (context only)\na.go::Start -> other.py"} {
 			if strings.Count(prompt, want) != 1 {
@@ -175,5 +179,66 @@ func TestUnitPlanAndReviewShareTargetsAndRules(t *testing.T) {
 	}
 	if got := a.unitFields(input, "").Replace("{{current_file_path}}"); got != "a.go\nb.ts\nc.go" {
 		t.Fatal(got)
+	}
+}
+
+// +case=The Unit task remains small, rules and specs survive pressure, and a compacted map can be restored after journal replay.
+func TestUnitMaterialProjection(t *testing.T) {
+	tmpl, err := template.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := New(Args{RepoDir: t.TempDir(), Template: *tmpl})
+	a.repoMap = strings.Repeat("pkg/a.go::Run\n", 100)
+	input := reviewInput{targets: "a.go", rules: "keep rule {{repo_map}}", specCases: "keep contract", dependencies: "within unit", usageSites: "caller.go:10"}
+	u := unit.UnitOf(unit.Fragment{Path: "a.go", Diff: "+line"})
+	messages := a.reviewMessages(u, input, "")
+	if strings.Contains(messages[1].TextContent(), "keep rule") || strings.Contains(messages[1].TextContent(), "caller.go:10") {
+		t.Fatal("evidence pinned in task")
+	}
+	kinds := map[string]int{}
+	for i, m := range messages {
+		s, ok := m.(reviewSection)
+		if !ok {
+			continue
+		}
+		kinds[s.Kind]++
+		reduced, _ := s.Compact(0)
+		if s.Kind == "repo_map" {
+			if reduced.TextContent() == s.TextContent() || reduced.Raw().TextContent() != s.TextContent() {
+				t.Fatal("map lost raw evidence")
+			}
+			messages[i] = reduced
+		}
+		if (s.Kind == "spec" || s.Kind == "rule") && (!s.RequiredMaterial() || reduced.TextContent() != s.TextContent()) {
+			t.Fatal("lost protected evidence")
+		}
+	}
+	for _, kind := range []string{"rule", "spec", "repo_map", "usage_sites", "unit_dependencies"} {
+		if kinds[kind] != 1 {
+			t.Fatalf("sections: %v", kinds)
+		}
+	}
+	c, err := msg.Codec(clueCodecOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := c.Marshal(chat.AgentState{Messages: messages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state chat.AgentState
+	if err := c.Unmarshal(data, &state); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range state.Messages {
+		if m.TextContent() != messages[i].TextContent() || m.Raw().TextContent() != messages[i].Raw().TextContent() {
+			t.Fatalf("message %d changed after replay", i)
+		}
+	}
+	a.args.Template.MainTask.Messages[1].Content = "{{current_file_path}} {{system_rule}}"
+	legacy := a.reviewMessages(u, input, "")
+	if len(legacy) != 3 || legacy[1].TextContent() != "a.go keep rule {{repo_map}}" {
+		t.Fatalf("custom template: %v", legacy)
 	}
 }

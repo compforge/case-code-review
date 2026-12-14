@@ -32,8 +32,8 @@ const (
 	// Source-context gates control what each Unit receives before its loop so the
 	// model does not spend rounds fetching already-known files.
 	UsageSites     Gate = "usage_sites"     // CodeGraph use sites of the changed symbols
-	RangedPreload  Gate = "ranged_preload"  // deprecated compatibility gate; File preloads are now full-fidelity
-	NeighborSource Gate = "neighbor_source" // inline caller/callee neighbor bodies
+	RangedPreload  Gate = "ranged_preload"  // preload changed declarations and edits instead of whole target files
+	NeighborSource Gate = "neighbor_source" // include caller/callee navigation hints
 	FileDedup      Gate = "file_dedup"      // stub earlier read_files results superseded by a later covering read
 	FileEvict      Gate = "file_evict"      // under token pressure, shed re-derivable file content before LLM compression
 	// SearchSymbolContext lets search_code automatically expand one unambiguous enclosing
@@ -81,8 +81,8 @@ var registry = map[Gate]def{
 	RepoMap:          {true, "ranked symbol map injected per run (anti guessed-name searches)", false},
 
 	UsageSites:          {true, "CodeGraph use sites of the changed symbols in the initial context", false},
-	RangedPreload:       {true, "deprecated compatibility gate; File preloads are now full-fidelity", false},
-	NeighborSource:      {true, "inline caller/callee neighbor bodies", false},
+	RangedPreload:       {true, "preload changed declarations and edits instead of whole target files", false},
+	NeighborSource:      {true, "include caller/callee navigation hints", false},
 	FileDedup:           {true, "stub earlier read_files results superseded by a later covering read", false},
 	FileEvict:           {true, "under token pressure, shed re-derivable file content before LLM compression", false},
 	SearchSymbolContext: {false, "bounded enclosing-symbol source in search_code results", true},
