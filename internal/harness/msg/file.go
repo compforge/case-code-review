@@ -243,7 +243,7 @@ func (f *File) ContextItems() []chat.ContextItem {
 	}
 	return []chat.ContextItem{{
 		ContextKey:     chat.ContextKey{Kind: kind, Identity: identity},
-		Representation: string(representation), Reason: reason, Ref: ref,
+		Representation: string(representation), Reason: reason, Ref: ref, StartLine: f.Start, EndLine: f.End,
 	}}
 }
 
@@ -466,3 +466,5 @@ func DedupFiles(messages []chat.AgentMessage) ([]chat.AgentMessage, int) {
 	}
 	return out, count
 }
+
+func (*File) MaterialKind() string { return "file" }

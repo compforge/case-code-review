@@ -49,25 +49,64 @@ func EstimateRequestTokens(req LLMRequest) (int, error) {
 	return n, nil
 }
 
-// An interrupted execution can leave a tool proposal with no recorded result.
-// Do not submit an unpaired proposal or a detached receipt to a provider.
-func RepairMessageSequence(history []Message) []Message {
-	out := make([]Message, 0, len(history))
+// Projection keeps costs on messages, not individual items: one tool batch
+// or navigation catalog may supply many items for a single token charge.
+type Projection struct {
+	Messages []Message
+	Items    []ContextItem
+	Costs    []MessageCost
+}
+type MessageCost struct {
+	Role            Role   `json:"role"`
+	Kind            string `json:"kind"`
+	EstimatedTokens int    `json:"estimated_tokens"`
+}
+
+func MaterialKind(m AgentMessage) string {
+	if typed, ok := m.(interface{ MaterialKind() string }); ok {
+		return typed.MaterialKind()
+	}
+	return string(m.GetRole())
+}
+
+// RenderProjection drops orphaned tool results and unmatched proposals before
+// recording their identities. A reply follows its call even after reordering.
+func RenderProjection(view []AgentMessage) Projection {
+	var result Projection
+	var origins []AgentMessage
+	var history []Message
+	for _, m := range view {
+		if wire, ok := m.ToMessage(); ok {
+			history = append(history, wire)
+			origins = append(origins, m)
+		}
+	}
+	emit := func(i int, wire Message) {
+		origin := origins[i]
+		result.Messages = append(result.Messages, wire)
+		result.Costs = append(result.Costs, MessageCost{Role: wire.Role, Kind: MaterialKind(origin), EstimatedTokens: EstimateTokens(wire)})
+		if p, ok := origin.(interface{ ContextItems() []ContextItem }); ok {
+			for _, item := range p.ContextItems() {
+				item.MessageNo = len(result.Messages)
+				result.Items = append(result.Items, item)
+			}
+		}
+	}
 	for i, m := range history {
 		if m.Role == RoleTool {
 			continue
 		}
 		if !m.HasToolCalls() {
-			out = append(out, m)
+			emit(i, m)
 			continue
 		}
-		replies := map[string]Message{}
-		for _, r := range history[i+1:] {
+		replies := map[string]int{}
+		for n, r := range history[i+1:] {
 			if r.Role != RoleTool {
 				break
 			}
 			id, _ := r.Metadata["tool_call_id"].(string)
-			replies[id] = r
+			replies[id] = i + 1 + n
 		}
 		blocks := make([]ContentBlock, 0, len(m.Content))
 		for _, b := range m.Content {
@@ -82,10 +121,11 @@ func RepairMessageSequence(history []Message) []Message {
 			continue
 		}
 		m.Content = blocks
-		out = append(out, m)
+		emit(i, m)
 		for _, c := range m.ToolCalls() {
-			out = append(out, replies[c.ID])
+			j := replies[c.ID]
+			emit(j, history[j])
 		}
 	}
-	return out
+	return result
 }

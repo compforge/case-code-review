@@ -153,9 +153,20 @@ Unit
 Review 2 先复用形成 Hypothesis 时 Unit 已保留的事实，只为缺失事实继续读取。
 Trial 从同一 Unit 取得 Hypothesis、Assessment、receipt 和必要快照。
 
-任务指令、目标 diff、源码和文档分别装配为类型化消息。目标 diff 保留完整增删与前后路径语义，并在
-所属任务活跃期间作为必要材料保留；文件正文可复用 diff 中精确的快照、路径和行内容覆盖。
-文档的正文身份与 Snapshot / Ref / Relation 分离，相同正文可以共用展开，来源各自保留。
+默认 R1 的首轮输入按下列顺序组装，跳过缺失的材料。
+
+| 消息 | 选取和保留方式 |
+|---|---|
+| System、Instruction | 评审要求、全部目标路径、需求背景和可选 Plan。 |
+| Diff、Rule、Spec | 保留全部 Fragment 的增删与前后路径、按文件适用的规则和契约。活跃任务压缩时保留这些消息。 |
+| 图关系与导航 | 组内和跨组关系、项目上下文、引用、其他改动路径、Repo Map、Usage Sites 独立成消息。预算紧张时先缩减导航，再缩减关系和目标源码。 |
+| FileContext、File | 关联文件先给签名或路径。目标源码按当前版本的声明范围和新增行取并集，合并重叠及相邻区间。每段独立保留原始行号和可识别的外层声明。 |
+| 文档和 PR 讨论 | 文档的正文身份与 Snapshot、Ref、Relation 分开，重复正文只需展开一次。 |
+| 可见范围清单 | 每次按实际投影重新生成。缺少的正文用 `read_files` 读取，基线证据用 `read_base_files`。 |
+
+只有旧侧坐标的删除由 Diff 提供证据。小文件（最多 40 行且不超过 4 KiB）、缺少可用定位或坐标越界时
+预载整个当前文件。`ranged_preload=off` 可关闭范围选择，`neighbor_source` 控制 caller/callee 的导航线索。
+同一请求中，源码只复用快照、路径、行号和内容都相同的证据。`source_preloads` 记录实际读取结果。
 
 `review --dry-run` 和执行共用初始消息装配及请求投影。JSON 提供原始输入消息、Artifact 身份、投影消息、
 ContextItems 和消息 token 估算；估算不包含工具 schema，也不是 provider usage。预览不执行模型计划或

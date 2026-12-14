@@ -15,3 +15,5 @@ func (m Instruction) Compact(float64) (chat.AgentMessage, float64) { return m, 1
 func FixedText(role, content string) chat.AgentMessage {
 	return Instruction{Message: Text(role, content).(chat.Message)}
 }
+
+func (Instruction) MaterialKind() string { return "instruction" }

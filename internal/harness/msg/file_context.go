@@ -152,3 +152,5 @@ func fileViewRank(view FileContextView) int {
 		return 0
 	}
 }
+
+func (*FileContext) MaterialKind() string { return "file_context" }

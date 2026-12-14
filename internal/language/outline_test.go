@@ -144,7 +144,10 @@ func helper() {}
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := outline.RenderRange(5, 5)
+	got, owners := outline.RangeContext(5, 5)
+	if len(owners) != 1 || !strings.Contains(owners[0], "type Service") {
+		t.Fatalf("missing owner: %v", owners)
+	}
 	if !strings.Contains(got, "type Service") || !strings.Contains(got, "Service) Run") || strings.Contains(got, "helper") {
 		t.Fatalf("ranged outline off:\n%s", got)
 	}

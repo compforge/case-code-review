@@ -16,11 +16,14 @@ type replayState struct {
 }
 
 // +spec=`Provider signatures belong to one endpoint and requested model, including when the server returns a different model alias.`
-func (e *endpoint) replay(m chat.Message) (ai.AssistantMessage, error) {
-	a := ai.AssistantMessage{API: e.api, Provider: e.provider.ID(), Model: e.cfg.Model, StopReason: ai.StopReason(m.StopReason)}
+func replay(m chat.Message, a ai.AssistantMessage) (ai.AssistantMessage, error) {
+	a.StopReason = ai.StopReason(m.StopReason)
 	for _, b := range m.Content {
 		var state replayState
 		s := b.ProviderState
+		if a.Provider == "" {
+			s = nil
+		}
 		if s != nil && (s.Provider != a.Provider || s.Model != a.Model) {
 			if b.Type == "thinking" {
 				continue

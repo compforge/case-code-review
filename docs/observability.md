@@ -55,6 +55,11 @@ CCR v2 Session 使用独立的 JSONL 格式，记录 `model_request`、`model_ex
 消息提交、context projection/compaction 和 run 边界。模型、工具正文只在这里存储。
 `context_projected` 与主模型的 `model_request` 对应。预算估算、压缩前被替换的投影和摘要请求
 不计入主评审的材料曝光，ATIF 的 `initial_context` 取首次主请求的投影。
+每次 `context_projected` 的 `message_costs` 按请求顺序记录角色、材料类型和估算 token。
+`items[].message_no` 从 1 开始，关联同一条消息和它的材料。多文件工具回执和导航目录只计算一次消息成本。
+文件的 `start_line` 和 `end_line` 标识原始区间，`partial` 表示正文只展示了一部分，`reference` 只提供引用。
+`--dry-run --format json` 使用相同字段。估算排除工具 schema，实际用量和缓存命中以模型返回为准。
+
 CCR 的领域消息通过 CCR codec 注册内容类型，保留原始证据和当前压缩视图，不修改 Session envelope。
 Harness 在 Execution 终态边界保存一次局部 CCR checkpoint，供加载对话状态；运行期间按事件记录，
 不按 turn 或定时保存完整状态，也不复制全局 Snapshot。辅助规划、定位等单次模型调用同样使用

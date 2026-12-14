@@ -245,6 +245,7 @@ func (t *Transcript) readLoop(path string) error {
 			facts["type"] = "context_projected"
 			facts["projection_no"] = projections[executionKey]
 			facts["items"] = data.ContextItems
+			facts["message_costs"] = data.MessageCosts
 		case chat.EventContextCompacted:
 			if data.Compaction == nil {
 				return nil

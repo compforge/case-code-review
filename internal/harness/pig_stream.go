@@ -28,16 +28,22 @@ func (s *turnStream) forward(event ai.AssistantMessageEvent) error {
 }
 
 func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.TranscriptContext, _ ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
+	messages := transcript.Messages()
+	if len(messages) < len(r.prepared.Messages) {
+		return nil, fmt.Errorf("PiG lost projected messages: got %d, expected %d", len(messages), len(r.prepared.Messages))
+	}
 	if r.specs == nil {
-		for _, schema := range ai.GetCurrentTools(transcript.Messages()) {
+		for _, schema := range ai.GetCurrentTools(messages) {
 			r.specs = append(r.specs, chat.ToolSpec{Name: schema.Name, Description: schema.Description, Parameters: schema.Parameters})
 		}
 	}
+	// Tool declarations precede the conversation and travel as request.Tools.
+	native := messages[len(messages)-len(r.prepared.Messages):]
 	// Return the open stream immediately. The provider and agent share a
 	// continuation queue, so waiting here would block provider delivery.
 	s := &turnStream{output: ai.NewAssistantMessageEventStream()}
 	r.streams.Go(func() {
-		result, err := r.request(ctx, s)
+		result, err := r.request(ctx, s, native)
 		if err == nil {
 			r.response = result.Message
 			r.usage.Add(r.response.Usage)

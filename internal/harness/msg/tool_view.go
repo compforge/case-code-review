@@ -1,6 +1,8 @@
 package msg
 
 import (
+	"regexp"
+
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
@@ -27,9 +29,22 @@ func (v *ToolView) ToolName() string {
 	return ""
 }
 
+var numberedSource = regexp.MustCompile("(?m)^[0-9]+[|]")
+
 // A clipped range must not advertise full source through ContextItems or the
 // harness's typed-file visibility checks. It remains available through Raw.
-func (v *ToolView) ContextItems() []chat.ContextItem { return nil }
+func (v *ToolView) MaterialKind() string { return chat.MaterialKind(v.AgentMessage) }
+func (v *ToolView) ContextItems() []chat.ContextItem {
+	if f, ok := v.AgentMessage.(*File); ok {
+		items := f.ContextItems()
+		items[0].Representation = "partial"
+		if !numberedSource.MatchString(v.content) {
+			items[0].Representation = "reference"
+		}
+		return items
+	}
+	return nil
+}
 
 func limitToolMessage(message chat.AgentMessage) chat.AgentMessage {
 	if message == nil || message.GetRole() != chat.RoleTool {

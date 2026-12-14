@@ -43,3 +43,5 @@ func (d Diff) ContextItems() []chat.ContextItem {
 	}
 	return []chat.ContextItem{{ContextKey: chat.ContextKey{Kind: "diff", Identity: d.MaterialArtifact().ID()}, Representation: representation, Ref: d.Label}}
 }
+
+func (Diff) MaterialKind() string { return "diff" }

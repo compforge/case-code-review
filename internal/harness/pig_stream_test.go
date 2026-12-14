@@ -54,14 +54,14 @@ func TestPiGAgentReceivesProgressBeforeProviderFinishes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &piRun{Execution: e, materials: msg.NewMaterialSet(nil), accepted: make(map[*pi.AssistantMessage][]chat.AgentMessage)}
+	r := &piRun{Execution: e, materials: msg.NewMaterialSet(nil), accepted: make(map[any]chat.AgentMessage)}
 	r.executor = e.newModelExecutor(nil, nil)
 	var text, thinking strings.Builder
 	var final *pi.AssistantMessage
 	var starts int
 	r.agent, err = pi.NewAgent(pi.AgentOptions{
 		Model: &ai.Model{ID: "pool"}, MaxTurns: 1,
-		StreamFn: r.stream, PrepareRequest: r.prepare, FinishTurn: r.finishTurn,
+		TransformContext: r.transform, ConvertToLlm: r.convert, StreamFn: r.stream, PrepareRequest: r.prepare, FinishTurn: r.finishTurn,
 		AfterEvent: func(event pi.AgentEvent) error {
 			switch ev := event.(type) {
 			case pi.MessageStartEvent:

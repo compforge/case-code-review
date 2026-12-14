@@ -11,7 +11,8 @@ import (
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
-func (e *endpoint) request(messages []chat.Message, tools []chat.ToolSpec, c chat.CallConfig) (ai.TranscriptContext, ai.StreamOptions, error) {
+func (e *endpoint) request(req chat.LLMRequest, c chat.CallConfig) (ai.TranscriptContext, ai.StreamOptions, error) {
+	tools := req.Tools
 	opts := ai.StreamOptions{Fetch: e.client, MaxRetries: new(0), CacheRetention: ai.CacheRetentionNone, MaxTokens: c.MaxTokens}
 	anthropic := e.api == ai.APIAnthropicMessages
 	if anthropic && c.ResponseFormat != nil && c.ResponseFormat.Type == chat.ResponseFormatJSONObject {
@@ -30,7 +31,7 @@ func (e *endpoint) request(messages []chat.Message, tools []chat.ToolSpec, c cha
 		return ai.TranscriptContext{}, opts, err
 	}
 	extra := e.overrides(c)
-	input, err := e.transcript(messages, tools, extra)
+	input, err := e.transcript(req, extra)
 	if err != nil {
 		return ai.TranscriptContext{}, opts, err
 	}
@@ -82,9 +83,9 @@ func (e *endpoint) request(messages []chat.Message, tools []chat.ToolSpec, c cha
 
 // Keep the individual Anthropic system blocks for CCR's explicit cache
 // breakpoint. PiG's shorthand folds them into one system prompt.
-func (e *endpoint) transcript(messages []chat.Message, tools []chat.ToolSpec, extra map[string]any) (ai.TranscriptContext, error) {
+func (e *endpoint) transcript(req chat.LLMRequest, extra map[string]any) (ai.TranscriptContext, error) {
 	var input ai.Context
-	for _, t := range tools {
+	for _, t := range req.Tools {
 		schema, ok := t.Parameters.(map[string]any)
 		if !ok {
 			data, err := json.Marshal(t.Parameters)
@@ -99,11 +100,21 @@ func (e *endpoint) transcript(messages []chat.Message, tools []chat.ToolSpec, ex
 	}
 	var system []map[string]any
 	var cacheSet bool
-	names := make(map[string]string)
-	for _, msg := range messages {
-		var m ai.Message
-		switch msg.Role {
-		case chat.RoleSystem:
+	native := req.PiMessages
+	if native == nil {
+		var err error
+		native, err = PiMessages(req.Messages)
+		if err != nil {
+			return ai.TranscriptContext{}, err
+		}
+	}
+	if len(native) != len(req.Messages) {
+		return ai.TranscriptContext{}, fmt.Errorf("PiG request has %d messages for %d projected entries", len(native), len(req.Messages))
+	}
+	for i, m := range native {
+		msg := req.Messages[i]
+		switch v := m.(type) {
+		case ai.SystemMessage:
 			if e.api == ai.APIAnthropicMessages && len(input.Messages) == 0 {
 				block := map[string]any{"type": "text", "text": msg.TextContent()}
 				_, cacheSet = msg.Metadata["cache_control"]
@@ -113,13 +124,46 @@ func (e *endpoint) transcript(messages []chat.Message, tools []chat.ToolSpec, ex
 				system = append(system, block)
 				continue
 			}
+
+		case ai.AssistantMessage:
+			// Only the selected endpoint may restore provider-specific state.
+			v.API, v.Provider, v.Model = e.api, e.provider.ID(), e.cfg.Model
+			if slices.ContainsFunc(msg.Content, func(b chat.ContentBlock) bool { return b.ProviderState != nil }) {
+				var err error
+				v, err = replay(msg, ai.AssistantMessage{API: v.API, Provider: v.Provider, Model: v.Model})
+				if err != nil {
+					return ai.TranscriptContext{}, err
+				}
+			}
+			m = v
+		}
+		input.Messages = append(input.Messages, m)
+	}
+	if len(system) > 0 {
+		if !cacheSet {
+			system[len(system)-1]["cache_control"] = map[string]any{"type": "ephemeral"}
+		}
+		extra["system"] = system
+	}
+	return ai.NormalizeContext(input), nil
+}
+
+// PiMessages renders the provider-independent conversation for PiG and for
+// one-shot model calls. Signatures are attached after routing.
+func PiMessages(messages []chat.Message) ([]ai.Message, error) {
+	out := make([]ai.Message, 0, len(messages))
+	names := make(map[string]string)
+	for _, msg := range messages {
+		var m ai.Message
+		switch msg.Role {
+		case chat.RoleSystem:
 			m = ai.SystemMessage{Content: ai.SystemText(msg.TextContent())}
 		case chat.RoleUser, chat.RoleTool:
 			var blocks ai.UserContentBlocks
 			for _, b := range msg.Content {
 				if b.Type == "image" {
 					if b.Image == nil || len(b.Image.Data) == 0 {
-						return ai.TranscriptContext{}, fmt.Errorf("PiG requires inline image data")
+						return nil, fmt.Errorf("PiG requires inline image data")
 					}
 					blocks = append(blocks, ai.ImageContent{MimeType: b.Image.MIME, Data: base64.StdEncoding.EncodeToString(b.Image.Data)})
 				} else {
@@ -144,9 +188,9 @@ func (e *endpoint) transcript(messages []chat.Message, tools []chat.ToolSpec, ex
 			}
 			m = result
 		case chat.RoleAssistant:
-			assistant, err := e.replay(msg)
+			assistant, err := replay(msg, ai.AssistantMessage{})
 			if err != nil {
-				return ai.TranscriptContext{}, err
+				return nil, err
 			}
 			for _, b := range assistant.Content {
 				if tool, ok := b.(ai.ToolCall); ok {
@@ -155,17 +199,11 @@ func (e *endpoint) transcript(messages []chat.Message, tools []chat.ToolSpec, ex
 			}
 			m = assistant
 		default:
-			return ai.TranscriptContext{}, fmt.Errorf("unsupported message role %q", msg.Role)
+			return nil, fmt.Errorf("unsupported message role %q", msg.Role)
 		}
-		input.Messages = append(input.Messages, m)
+		out = append(out, m)
 	}
-	if len(system) > 0 {
-		if !cacheSet {
-			system[len(system)-1]["cache_control"] = map[string]any{"type": "ephemeral"}
-		}
-		extra["system"] = system
-	}
-	return ai.NormalizeContext(input), nil
+	return out, nil
 }
 
 func toolChoice(choice any, anthropic bool) (any, error) {

@@ -153,3 +153,5 @@ func (b *FileBatch) clone() *FileBatch {
 	}
 	return copyBatch
 }
+
+func (*FileBatch) MaterialKind() string { return "file_batch" }

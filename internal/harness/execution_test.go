@@ -626,7 +626,7 @@ func TestFileContextAdmissionDoesNotSuppressSourceRead(t *testing.T) {
 	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); covered {
 		t.Fatal("outline navigation must not suppress an exact source read")
 	}
-	items := chat.CollectContextItems([]chat.AgentMessage{contextMessage})
+	items := chat.RenderProjection([]chat.AgentMessage{contextMessage}).Items
 	if len(items) != 2 || items[0].Identity != "pkg/a.go" || items[0].Representation != "outline" ||
 		items[0].Reason != "callee" || items[0].Ref != "pkg/a.go::A" ||
 		items[1].Identity != "pkg/b.go" || items[1].Representation != "reference" ||

@@ -179,8 +179,58 @@ func TestPiGCompactionPreservesAnchorsAndRecordsDispatchedContext(t *testing.T) 
 	if len(records) != 1 {
 		t.Fatalf("got %d conversation projections", len(records))
 	}
+	costs, _ := records[0]["message_costs"].([]any)
+	if len(costs) != len(requests[1].Messages) {
+		t.Fatalf("projection does not match dispatched request: %v", costs)
+	}
+	for i, wire := range requests[1].Messages {
+		cost := costs[i].(map[string]any)
+		if fmt.Sprint(cost["estimated_tokens"]) != fmt.Sprint(chat.EstimateTokens(wire)) {
+			t.Fatalf("message %d cost=%v", i, cost)
+		}
+	}
 	items, _ := records[0]["items"].([]any)
 	if len(items) != 1 || items[0].(map[string]any)["kind"] != "diff" {
 		t.Fatalf("recorded exposure differs from review request: %v", items)
+	}
+}
+
+// +case=One PiG message per input keeps typed evidence independently addressable, including when the same File occurs twice.
+func TestPiGIndependentMaterials(t *testing.T) {
+	file := msg.NewFile("a.go", 1, 1, 1, "1|source")
+	input := []chat.AgentMessage{chat.SystemMsg("sys"), msg.FixedText("user", "scope"), msg.NewDiff([]string{"a.go"}, "+source"), file, file}
+	messages := reviewInputs(input)
+	if len(messages) != len(input) {
+		t.Fatalf("PiG messages=%d", len(messages))
+	}
+	for i, role := range []string{"ccr.system", "ccr.instruction", "ccr.diff", "ccr.file", "ccr.file"} {
+		if messages[i].Custom["role"] != role || messages[i].Custom["messages"] != nil {
+			t.Fatalf("message %d: %v", i, messages[i])
+		}
+	}
+	if messages[3].Identity() == messages[4].Identity() {
+		t.Fatal("repeated material has one occurrence")
+	}
+	r := piRun{}
+	history := r.messages(messages)
+	if len(history) != len(input) || history[3] != file || history[4] != file {
+		t.Fatal("lost typed file identity")
+	}
+}
+
+// +case=Projection excludes detached results and incomplete proposals, charges a multi-file catalog once and orders receipts by their calls.
+func TestDispatchProjectionMatchesToolOrder(t *testing.T) {
+	catalog := msg.NewFileContext([]msg.FileContextEntry{{Path: "a", View: msg.ViewReference}, {Path: "b", View: msg.ViewReference}})
+	calls := chat.Message{Role: chat.RoleAssistant}
+	for _, id := range []string{"first", "missing", "second"} {
+		calls.Content = append(calls.Content, chat.ToolCallBlock(chat.ToolCall{ID: id, Name: "read"}))
+	}
+	result := func(id string) chat.AgentMessage { return chat.ToolResultMsg(id, json.RawMessage(id), false) }
+	view := chat.RenderProjection([]chat.AgentMessage{result("orphan"), catalog, calls, result("second"), result("first")})
+	if len(view.Costs) != 4 || len(view.Messages) != 4 || len(view.Items) != 2 || view.Items[0].MessageNo != 1 || view.Items[1].MessageNo != 1 || view.Costs[0].Kind != "file_context" {
+		t.Fatalf("bad projection %+v", view)
+	}
+	if len(view.Messages[1].ToolCalls()) != 2 || view.Messages[2].Metadata["tool_call_id"] != "first" || view.Messages[3].Metadata["tool_call_id"] != "second" {
+		t.Fatalf("unpaired receipts: %+v", view.Messages)
 	}
 }

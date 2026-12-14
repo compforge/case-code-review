@@ -27,10 +27,37 @@ func (o FileOutline) Render() string {
 
 // RenderRange keeps the selected declarations and their owning context.
 func (o FileOutline) RenderRange(start, end int) string {
+	outline, _ := o.RangeContext(start, end)
+	return outline
+}
+
+// RangeContext also returns owner signatures outside the selected source,
+// including receivers whose type is declared separately from their methods.
+func (o FileOutline) RangeContext(start, end int) (string, []string) {
 	if o.rendered != "" || start < 1 || end < start {
-		return o.Render()
+		return o.Render(), nil
 	}
-	return o.renderEntries(o.report.EntriesInRange(o.report.Path, start, end))
+	entries := o.report.EntriesInRange(o.report.Path, start, end)
+	var owners []string
+	var visit func([]*repokit.OutlineEntry)
+	visit = func(entries []*repokit.OutlineEntry) {
+		for _, entry := range entries {
+			if len(entry.Children) == 0 {
+				continue
+			}
+			line := entry.Location.Line
+			if line < start || line > end {
+				signature := displaySignature(entry.Signature)
+				if signature == "" {
+					signature = entry.Name
+				}
+				owners = append(owners, signature)
+			}
+			visit(entry.Children)
+		}
+	}
+	visit(entries)
+	return o.renderEntries(entries), owners
 }
 
 func (o FileOutline) renderEntries(entries []*repokit.OutlineEntry) string {

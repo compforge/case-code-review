@@ -21,7 +21,7 @@ type reviewInput struct {
 	changeFiles, specCases, rules, seeAlso, projectContext, usageSites string
 	usageCount                                                         int
 	documents                                                          []chat.AgentMessage
-	own, related                                                       []*msg.File
+	own                                                                []*msg.File
 	initial                                                            []msg.FileContextEntry
 	outcomes                                                           []string
 	outlineAttempts                                                    []recording.InitialOutlineAttempt
@@ -36,9 +36,6 @@ func (a *Runner) prepareReviewInput(ctx context.Context, u unit.Unit) reviewInpu
 	// Render this unit's found context (clues) into the prompt blocks.
 	promptClues, documents := separateClueDocuments(u.Clues)
 	specCases, specRules, seeAlso := renderClues(promptClues)
-	if len(documents) > 0 {
-		specCases += "\nDocstrings are supplied as separate document messages with their source references and relationships."
-	}
 	projectContext := renderProjectContext(u.Clues)
 	// Pre-grep where else the repo references the changed symbols ({{usage_sites}}).
 	usageSites, usageCount, usagePaths := a.renderUsageSites(u)
@@ -52,13 +49,13 @@ func (a *Runner) prepareReviewInput(ctx context.Context, u unit.Unit) reviewInpu
 		rule += specRules
 	}
 
-	own, related, outcomes := a.preloadReviewFiles(ctx, u)
-	initial, attempts := a.initialFileContext(ctx, u, usagePaths, own, related)
+	own, outcomes := a.preloadReviewFiles(ctx, u)
+	initial, attempts := a.initialFileContext(ctx, u, usagePaths, own)
 	return reviewInput{
 		targets: strings.Join(paths, "\n"), dependencies: renderDependencies(u.Clues),
 		changeFiles: changeFilesExcludingCurrent, specCases: specCases, rules: rule, seeAlso: seeAlso,
 		projectContext: projectContext, usageSites: usageSites, usageCount: usageCount, documents: documents,
-		own: own, related: related, initial: initial, outcomes: outcomes, outlineAttempts: attempts,
+		own: own, initial: initial, outcomes: outcomes, outlineAttempts: attempts,
 	}
 }
 
@@ -118,8 +115,17 @@ func (a *Runner) unitFields(input reviewInput, diff string, fields ...string) *s
 
 func (a *Runner) reviewMessages(u unit.Unit, input reviewInput, planResult string) []chat.AgentMessage {
 	rawMsgs := a.args.Template.MainTask.Messages
+	materials := []chat.AgentMessage{reviewDiffMessage(u)}
+	// Opt in at template level. Older custom prompts keep their inline fields.
+	for _, m := range rawMsgs {
+		if strings.Contains(m.Content, "{{unit_materials}}") {
+			materials = append(materials, input.sections(a.repoMap)...)
+			break
+		}
+	}
 	buildMessages := func(unitSource, relatedSource string) []chat.Message {
 		fields := a.unitFields(input, "(provided as a separate review diff message)",
+			"{{unit_materials}}", "Review materials follow as separate messages when available.",
 			"{{unit_source}}", unitSource, "{{related_source}}", relatedSource,
 			"{{usage_sites}}", input.usageSites, "{{spec_cases}}", input.specCases,
 			"{{project_context}}", input.projectContext, "{{see_also}}", input.seeAlso,
@@ -136,7 +142,7 @@ func (a *Runner) reviewMessages(u unit.Unit, input reviewInput, planResult strin
 		return messages
 	}
 
-	domain := a.assembleReviewMessages(buildMessages, input.own, input.related, input.initial, reviewDiffMessage(u))
+	domain := a.assembleReviewMessages(buildMessages, input.own, input.initial, materials...)
 	domain = append(domain, input.documents...)
 	if comments := a.reviewComments().Render(); comments != "" {
 		domain = append(domain, msg.Text("user", comments))
