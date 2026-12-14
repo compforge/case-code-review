@@ -31,7 +31,7 @@ Grade the demonstrated impact using these criteria.
 For a missing-test claim, use the evidence already gathered about callers, fixtures, and cross-component tests. Identify the observable regression that would still pass.
 
 ## Strict Focus Rules
-- Give each changed file in the current Unit its own pass. Check paired implementation, interface, tests, and configuration for mismatches in the changed contract.
+- Check each target in the Unit against the changed contract, including paired implementations, interfaces, tests, and configuration. Investigate shared behavior once across files.
 - Context tools are for understanding purposes only. A Hypothesis must be caused by and anchored in one of the current Unit's diffs.
 - If you discover a separate issue outside the current Unit while gathering context, do not report it here.
 

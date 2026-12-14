@@ -7,13 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	cg "github.com/compforge/codegraph"
 	"github.com/compforge/repokit/toolkit/go"
 )
 
 func TestSameOwnerAdditionAndReplacement(t *testing.T) {
 	old := "package p\nfunc F() {\n println(1)\n println(2)\n}\n"
 	next := "package p\nfunc F() {\n println(3)\n println(2)\n println(4)\n}\n"
-	ch := Change{OldPath: "a.go", NewPath: "a.go", OldFileContent: old, OldContentKnown: true, NewFileContent: next, BeforeRef: "old", AfterRef: "new", Insertions: 2, Deletions: 1,
+	ch := repokit.Change{OldPath: "a.go", NewPath: "a.go", OldFileContent: old, OldContentKnown: true, NewFileContent: next, BeforeRef: "old", AfterRef: "new", Insertions: 2, Deletions: 1,
 		Diff: "@@ -1,5 +1,6 @@\n package p\n func F() {\n- println(1)\n+ println(3)\n println(2)\n+ println(4)\n }\n"}
 	fs, err := repokit.SplitChange(context.Background(), ch)
 	if err != nil {
@@ -26,11 +27,11 @@ func TestSameOwnerAdditionAndReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, withGraph := range []bool{false, true} {
-		input := Input{Changes: []Change{ch}}
+		var after *cg.Graph
 		if withGraph {
-			input.After = graph(t, "new", map[string]string{"a.go": next})
+			after = graph(t, "new", map[string]string{"a.go": next})
 		}
-		r, err := Form(context.Background(), input)
+		r, err := Group(t.Context(), fs, nil, after, Options{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -40,8 +41,7 @@ func TestSameOwnerAdditionAndReplacement(t *testing.T) {
 		if len(r.Decisions) != 1 || r.Decisions[0].Strategy != "same_owner" {
 			t.Fatal(r.Decisions)
 		}
-		input.Options.MaxChangedLines = 2
-		r, err = Form(context.Background(), input)
+		r, err = Group(t.Context(), fs, nil, after, Options{MaxChangedLines: 2})
 		if err != nil {
 			t.Fatal(err)
 		}

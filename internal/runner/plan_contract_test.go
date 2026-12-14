@@ -27,7 +27,7 @@ func TestPlanRejectsLengthAndForwardsTaskEffort(t *testing.T) {
 		return response, nil
 	})
 	runner := &Runner{args: Args{ChatModel: client, Template: template.Template{PlanTask: &template.LlmConversation{ReasoningEffort: "minimal", Messages: []template.ChatMessage{{Role: "user", Content: "plan {{diff}}"}}}}}, session: history, executor: unitreview.NewExecutor(unitreview.ExecutorConfig{}, nil, nil)}
-	text, err := runner.executePlanPhase(t.Context(), recording.Scope{ID: "plan-1", Kind: "file"}, "diff", "", "rule")
+	text, err := runner.executePlanPhase(t.Context(), recording.Scope{ID: "plan-1", Kind: "file"}, "diff", reviewInput{rules: "rule"})
 	if text != "" || !errors.Is(err, llm.ErrOutputTruncated) {
 		t.Fatalf("text=%q error=%v", text, err)
 	}

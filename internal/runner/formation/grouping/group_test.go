@@ -24,9 +24,18 @@ func graph(t *testing.T, id string, files map[string]string) *cg.Graph {
 	}
 	return g
 }
-func added(path, source string) Change {
+func split(t *testing.T, changes ...repokit.Change) []Fragment {
+	t.Helper()
+	report, err := repokit.SplitDiff(t.Context(), repokit.DiffReport{Changes: changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return report.Fragments
+}
+
+func added(path, source string) repokit.Change {
 	lines := strings.Split(strings.TrimSuffix(source, "\n"), "\n")
-	return Change{NewPath: path, IsNew: true, NewFileContent: source, Diff: fmt.Sprintf("@@ -0,0 +1,%d @@\n+%s\n", len(lines), strings.Join(lines, "\n+")), Insertions: int64(len(lines))}
+	return repokit.Change{NewPath: path, IsNew: true, NewFileContent: source, Diff: fmt.Sprintf("@@ -0,0 +1,%d @@\n+%s\n", len(lines), strings.Join(lines, "\n+")), Insertions: int64(len(lines))}
 }
 
 func TestSharedImportDoesNotMergeUsers(t *testing.T) {
@@ -37,7 +46,7 @@ func TestSharedImportDoesNotMergeUsers(t *testing.T) {
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			g := graph(t, "after", map[string]string{tc.path: tc.source, "lib.ts": "export function parse(s:string){return s}"})
-			result, err := Form(context.Background(), Input{Changes: []Change{added(tc.path, tc.source)}, After: g})
+			result, err := Group(t.Context(), split(t, added(tc.path, tc.source)), nil, g, Options{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,7 +81,7 @@ func TestSharedImportDoesNotMergeUsers(t *testing.T) {
 
 func TestUnboundAndUnattachedImportsCoalesceByKind(t *testing.T) {
 	source := "package p\nimport (\n _ \"one\"\n _ \"two\"\n)\n\nfunc A(){}\n"
-	r, err := Form(context.Background(), Input{Changes: []Change{added("a.go", source)}, After: graph(t, "new", map[string]string{"a.go": source})})
+	r, err := Group(t.Context(), split(t, added("a.go", source)), nil, graph(t, "new", map[string]string{"a.go": source}), Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +114,10 @@ func TestUnboundAndUnattachedImportsCoalesceByKind(t *testing.T) {
 
 func TestCrossFileMergeDeduplicatesSharedFragmentAndHonorsBudget(t *testing.T) {
 	files := map[string]string{"go.mod": "module example\n", "a.go": "package p\nimport \"fmt\"\nfunc A(){fmt.Println(1); C()}\nfunc B(){fmt.Println(2); C()}\n", "b.go": "package p\nfunc C(){}\n"}
-	input := Input{Changes: []Change{added("a.go", files["a.go"]), added("b.go", files["b.go"])}, After: graph(t, "after", files)}
-	r, err := Form(context.Background(), input)
+	fs := split(t, added("a.go", files["a.go"]), added("b.go", files["b.go"]))
+	g := graph(t, "after", files)
+	opts := Options{}
+	r, err := Group(t.Context(), fs, nil, g, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,8 +137,8 @@ func TestCrossFileMergeDeduplicatesSharedFragmentAndHonorsBudget(t *testing.T) {
 	if cross != 1 {
 		t.Fatalf("cross groups %+v", r.Units)
 	}
-	input.Options.MaxDiffSize = 1
-	r, err = Form(context.Background(), input)
+	opts.MaxDiffSize = 1
+	r, err = Group(t.Context(), fs, nil, g, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,14 +154,14 @@ func TestCrossFileMergeDeduplicatesSharedFragmentAndHonorsBudget(t *testing.T) {
 	if !blocked {
 		t.Fatal("missing cut reason")
 	}
-	input.Options = Options{}
-	slices.Reverse(input.Changes)
-	again, err := Form(context.Background(), input)
+	opts = Options{}
+	slices.Reverse(fs)
+	again, err := Group(t.Context(), fs, nil, g, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	slices.Reverse(input.Changes)
-	original, _ := Form(context.Background(), input)
+	slices.Reverse(fs)
+	original, _ := Group(t.Context(), fs, nil, g, opts)
 	if !reflect.DeepEqual(again, original) {
 		t.Fatal("input order changed formation")
 	}
@@ -159,7 +170,7 @@ func TestCrossFileMergeDeduplicatesSharedFragmentAndHonorsBudget(t *testing.T) {
 func TestOldSideRenameAndCancellation(t *testing.T) {
 	old := "package p\nfunc A(){}\n"
 	next := "package p\nfunc A(){println(1)}\n"
-	ch := Change{OldPath: "old.go", NewPath: "new.go", OldContentKnown: true, OldFileContent: old, NewFileContent: next, BeforeRef: "old", AfterRef: "new", IsRenamed: true, Diff: "@@ -2 +2 @@\n-func A(){}\n+func A(){println(1)}\n", Insertions: 1, Deletions: 1}
+	ch := repokit.Change{OldPath: "old.go", NewPath: "new.go", OldContentKnown: true, OldFileContent: old, NewFileContent: next, BeforeRef: "old", AfterRef: "new", IsRenamed: true, Diff: "@@ -2 +2 @@\n-func A(){}\n+func A(){println(1)}\n", Insertions: 1, Deletions: 1}
 	fs, err := repokit.SplitChange(context.Background(), ch)
 	if err != nil {
 		t.Fatal(err)
@@ -170,7 +181,7 @@ func TestOldSideRenameAndCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := Form(ctx, Input{}); err == nil {
+	if _, err := Group(ctx, nil, nil, nil, Options{}); err == nil {
 		t.Fatal("ignored cancellation")
 	}
 }
@@ -227,5 +238,32 @@ func TestDependencyQueryBudgetKeepsEveryEdit(t *testing.T) {
 		if gap == fileOnly || len(r.Relations) != 0 || len(r.Units) != 2 || unitForName(t, r, "A").ID == unitForName(t, r, "B").ID {
 			t.Fatalf("fileOnly=%t units=%v diagnostics=%v", fileOnly, r.Units, r.Diagnostics)
 		}
+	}
+}
+
+// +case=Many unchanged declarations in a target file cannot exhaust the relationship row budget.
+// +link=component://docs/unit-model.md
+func TestLocalBindingDoesNotSpendRelationRows(t *testing.T) {
+	var code strings.Builder
+	code.WriteString("package p\nfunc Entry(){Save()}\n")
+	for i := range 40 {
+		fmt.Fprintf(&code, "func Unchanged%d(){}\n", i)
+	}
+	files := map[string]string{"a.go": code.String(), "b.go": "package p\nfunc Save(){}\n"}
+	g, _, err := cg.Build(t.Context(), "after", []cg.Document{
+		{Path: "a.go", Content: []byte(files["a.go"])}, {Path: "b.go", Content: []byte(files["b.go"])},
+	}, cg.Options{MaxResultRows: 8})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var changed []Fragment
+	for _, f := range functionFragments(t, files) {
+		if len(f.After) > 0 && (f.After[0].Name == "Entry" || f.After[0].Name == "Save") {
+			changed = append(changed, f)
+		}
+	}
+	result, err := Group(t.Context(), changed, nil, g, Options{})
+	if err != nil || len(result.Units) != 1 || len(result.Relations) == 0 {
+		t.Fatalf("units=%d edges=%d diagnostics=%v error=%v", len(result.Units), len(result.Relations), result.Diagnostics, err)
 	}
 }

@@ -52,7 +52,9 @@ func Form(config Config) ([]unit.Unit, error) {
 	}
 	for i := range units {
 		units[i].Clues = findClues(units[i], config.Finders, config.CostlyFinders)
-		units[i].Clues = append(units[i].Clues, boundaryClues(units[i].Boundaries)...)
+		u := &units[i]
+		u.Clues = append(u.Clues, dependencyClues(u.Grouping, unit.RelSelf)...)
+		u.Clues = append(u.Clues, dependencyClues(u.Boundaries, unit.RelUsed)...)
 	}
 	return units, nil
 }
@@ -74,25 +76,39 @@ func findClues(
 	})
 }
 
-// Full cut evidence remains in the formation trace. Prompt context is bounded
-// independently: several source occurrences can describe the same file dependency.
-func boundaryClues(boundaries []unit.GroupingEvidence) []unit.Clue {
+// Keep separate limits so internal links cannot crowd out a cut dependency.
+// Evidence is already ranked by Formation. Snapshot-local IDs stay in the trace.
+// +link=component://docs/unit-model.md
+func dependencyClues(edges []unit.GroupingEvidence, relation unit.Relation) []unit.Clue {
 	const limit = 8
+	if len(edges) == 0 {
+		return nil
+	}
+	endpoint := func(path, name string) string {
+		if name == "" {
+			return path
+		}
+		return language.SymbolID(path, "", name)
+	}
+	var lines []string
 	seen := map[string]bool{}
-	var out []unit.Clue
-	for _, boundary := range boundaries {
-		link := boundary.Link
-		key := strings.Join([]string{link.SourcePath, link.TargetPath, string(link.Kind), link.Snapshot}, "\x00")
-		if seen[key] {
+	for _, edge := range edges {
+		link := edge.Link
+		side := "after"
+		if edge.Before {
+			side = "before"
+		}
+		line := fmt.Sprintf("%s %s -[%s, %s]-> %s", side, endpoint(link.SourcePath, edge.SourceName), link.Kind, link.Confidence, endpoint(link.TargetPath, edge.TargetName))
+		if seen[line] {
 			continue
 		}
-		seen[key] = true
-		if len(out) < limit {
-			out = append(out, unit.Clue{Kind: unit.ClueProject, Relation: unit.RelUsed, Ref: link.TargetPath, Text: fmt.Sprintf("Related change across Unit budget boundary: %s -> %s (%s, snapshot %s). Inspect the related diff when checking this dependency.", link.SourcePath, link.TargetPath, link.Kind, link.Snapshot)})
+		seen[line] = true
+		if len(lines) < limit {
+			lines = append(lines, line)
 		}
 	}
 	if len(seen) > limit {
-		out = append(out, unit.Clue{Kind: unit.ClueProject, Relation: unit.RelUsed, Text: fmt.Sprintf("%d additional cross-Unit dependencies omitted from initial context; formation trace retains the full graph evidence.", len(seen)-limit)})
+		lines = append(lines, fmt.Sprintf("… %d additional links in the grouping trace", len(seen)-limit))
 	}
-	return out
+	return []unit.Clue{{Kind: unit.ClueDependency, Relation: relation, Text: strings.Join(lines, "\n")}}
 }

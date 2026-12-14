@@ -8,9 +8,9 @@ CCR 是以 Unit 为评审边界、检查改动是否守住既有契约的 AI cod
 ## 从 Diff 到 Finding
 
 ```text
-Git diff → Change → Fragment → Formation → Unit 列表
-                                            ├─ Unit A → Review Pipeline → 0..N Findings
-                                            └─ Unit B → Review Pipeline → 0..N Findings
+Git diff → Fragments → 局部图 → 关系查询 → 容量约束图划分 → Unit 列表
+                                                         ├─ Unit A → Review Pipeline → 0..N Findings
+                                                         └─ Unit B → Review Pipeline → 0..N Findings
 
 每个 Unit 的流水线
 R1 调查 ── Hypothesis ──▶ R2 复核 ── Assessment ──▶ R3 裁决 ──▶ Finding

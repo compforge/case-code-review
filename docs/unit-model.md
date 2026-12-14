@@ -7,12 +7,14 @@ CCR 的 Formation 决定哪些编辑交给同一次 R1 调查，以及它需要�
 
 CCR 的 Unit 是一次 run 的评审聚合根，围绕一组相关变更保存 Clue、实际读取的事实和各阶段结果。
 RepoKit 捕获 Diff，提供 Change 和 Fragment 的源码范围、两侧身份与覆盖校验。
-CCR 的 Formation 选择评审目标，调用 `repokit.SplitChange` 拆分每个入选 Change。
+Formation 先筛选 Change，再把同一份 Diff 的入选记录交给 `repokit.SplitDiff`。RepoKit 校验每条编辑恰好出现一次，保留快照身份和源码缺口。
 `internal/runner/formation/grouping` 对 Fragment 进行有容量约束的图划分，决定哪些编辑进入同一次 R1。
 Language 负责源码绑定，Formation 在范围确定后收集 Clue。
 多个 Unit 可以共享 import 上下文。校验编辑覆盖时，每个 Fragment 只计一次。
 
 ```text
+Diff → Fragments → Build Local Graph → Query Relations → Constrained Graph Partitioning → Review Units
+
 Git Change ─▶ Component / FileRole
                    ├─ source ─▶ Fragment ─────────────▶ Unit{Fragments, Clues, Review State}
                    │     └─ entrypoint / handler ─▶ project Clue ─────▲
@@ -45,6 +47,16 @@ Project 分类完成后才进入 formation；Clue 在 Unit scope 最终确定后
 把分组看作有容量约束的图划分。顶点是有源码范围的 Fragment，边是同一快照内能连接两处编辑的证据。
 目标是在保留编辑覆盖的前提下，让强相关改动尽量由同一次 R1 调查，减少多条流水线重复读取同一批材料。
 `internal/runner/formation/grouping` 按优先级逐步合并，采用贪心策略，不保证得到全局最少的 Unit。
+
+#### 局部图的边界
+
+[局部图](../internal/runner/formation/grouping/graph_binding.go) 是共享快照图上以 Fragment 为入口的视图。
+before 和 after 分别绑定。每侧在分组阶段扫描一次已发布节点，只为入选路径保留声明候选，
+建立 Fragment 和节点之间的双向索引。依赖查询和 namespace 合并复用同一份绑定。
+这样可保留经未改动文件解析的别名，也避免大量未改动声明耗尽关系查询的返回行数。
+
+文件模式、空选择都跳过分组构图。纯新增只取 after，纯删除只取 before。
+Clue 和其他评审步骤仍可按需访问同一份仓库索引。
 
 #### 什么关系能触发合并
 
@@ -91,7 +103,11 @@ Formation 分别在 before 和 after 图中按路径、声明范围和身份绑�
 Clue 用两个正交维度表达上下文：
 
 - **Relation**：事实与 Unit 的关系，如 `self`、`owner`、`caller`、`callee`、`used`、`project`。
-- **Kind**：事实的来源或契约种类，如 `spec`、`case`、`rule`、`link`、`doc`、`project`。
+- **Kind**：事实的来源或契约种类，如 `spec`、`case`、`rule`、`link`、`doc`、`project`、`dependency`。
+
+`self/dependency` 给出组内联系，`used/dependency` 给出跨组边界。两组各保留最多 8 条去重后的关系，
+标明版本侧、文件、可用的声明名、方向、类型和置信度。更多关系只展示余量，完整证据留在 `grouping` 和 `boundaries`。
+边界指向的代码可以用于核实前提，不能据此扩大提交范围。
 
 其中 `spec / case / link / rule / doc` 是 Project Knowledge 中作者声明的 Biz Knowledge：它们表达项目
 希望代码守住的业务契约、具体场景、关系和说明。Language Knowledge 负责识别注释、装饰器、

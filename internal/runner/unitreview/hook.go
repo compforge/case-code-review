@@ -2,6 +2,7 @@ package unitreview
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -52,7 +53,8 @@ func (h *HypothesisHook) HandleTool(
 		return tool.Of(errMsg), true
 	}
 	if !slices.Contains(call.Scope.Paths, hypothesis.Path) {
-		hypothesis.Path = call.Scope.Path()
+		telemetry.RecordToolCall(ctx, call.Tool.Name(), time.Since(started), false)
+		return tool.Of(fmt.Sprintf("Error: path %q is outside this Unit. Verify the changed anchor and resubmit with one of %q. Discard the claim if none applies.", hypothesis.Path, call.Scope.Paths)), true
 	}
 	hypothesis.Alias = call.Alias
 	hypothesis.OriginUnit = call.Scope.ID

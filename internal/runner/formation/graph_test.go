@@ -259,3 +259,40 @@ func TestDocumentationOnlyEditKeepsDeclarationOwnership(t *testing.T) {
 		t.Fatalf("documentation lost its graph owner: %+v", u)
 	}
 }
+
+// +case=An empty selection, file-only policy or absent source side requires no repository graph for grouping.
+// +link=component://docs/unit-model.md
+func TestGraphDemandFollowsSelectedDiff(t *testing.T) {
+	files := map[string]string{"a.go": "package p\nfunc A(){B()}\n", "b.go": "package p\nfunc B(){}\n"}
+	for _, tc := range []struct {
+		name             string
+		enabled, exclude bool
+		wantBuilds       int
+	}{
+		{"empty", true, true, 0}, {"file-only", false, false, 0}, {"added", true, false, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, after := graphRepo(t, files), graphRepo(t, files)
+			builds := 0
+			before.ObserveRepositoryBuild = func() func(*language.RepositoryIndex) { t.Fatal("read absent before snapshot"); return nil }
+			after.ObserveRepositoryBuild = func() func(*language.RepositoryIndex) { builds++; return func(*language.RepositoryIndex) {} }
+			units, err := Form(Config{Analyzer: after, Before: before, Changes: []change.Change{
+				addedFile("a.go", files["a.go"]), addedFile("b.go", files["b.go"]),
+			}, CallChain: tc.enabled, Exclude: func(change.Change) bool { return tc.exclude }})
+			if err != nil || builds != tc.wantBuilds {
+				t.Fatalf("builds=%d err=%v", builds, err)
+			}
+			if tc.wantBuilds > 0 {
+				if len(units) != 1 {
+					t.Fatal(units)
+				}
+				for _, c := range units[0].Clues {
+					if c.Kind == unit.ClueDependency && strings.Contains(c.Text, "a.go::A -[calls, exact]-> b.go::B") {
+						return
+					}
+				}
+				t.Fatalf("missing named edge: %+v", units[0].Clues)
+			}
+		})
+	}
+}

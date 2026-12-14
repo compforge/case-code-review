@@ -17,6 +17,7 @@ import (
 // reviewInput is preparation for a Unit's execution, shared with dry-run.
 // It owns no second review state; all facts are read from the captured input and Unit.
 type reviewInput struct {
+	targets, dependencies                                              string
 	changeFiles, specCases, rules, seeAlso, projectContext, usageSites string
 	usageCount                                                         int
 	documents                                                          []chat.AgentMessage
@@ -27,10 +28,10 @@ type reviewInput struct {
 }
 
 func (a *Runner) prepareReviewInput(ctx context.Context, u unit.Unit) reviewInput {
-	newPath := u.Path()
+	paths := u.Paths()
 	// Build change-files list excluding this Unit's own file(s) — all member paths
 	// for a cross-file call-chain Unit, the single path otherwise.
-	changeFilesExcludingCurrent := a.buildChangeFilesExcept(u.Paths()...)
+	changeFilesExcludingCurrent := a.buildChangeFilesExcept(paths...)
 
 	// Render this unit's found context (clues) into the prompt blocks.
 	promptClues, documents := separateClueDocuments(u.Clues)
@@ -43,7 +44,7 @@ func (a *Runner) prepareReviewInput(ctx context.Context, u unit.Unit) reviewInpu
 	usageSites, usageCount, usagePaths := a.renderUsageSites(u)
 	// Per-function @rule (from clues) augments the path-glob rule.json criteria;
 	// both flow into {{system_rule}} (plan + main).
-	rule := a.resolveSystemRule(strings.ToLower(newPath))
+	rule := a.unitRules(paths)
 	if specRules != "" {
 		if rule != "" {
 			rule += "\n"
@@ -53,44 +54,83 @@ func (a *Runner) prepareReviewInput(ctx context.Context, u unit.Unit) reviewInpu
 
 	own, related, outcomes := a.preloadReviewFiles(ctx, u)
 	initial, attempts := a.initialFileContext(ctx, u, usagePaths, own, related)
-	return reviewInput{changeFiles: changeFilesExcludingCurrent, specCases: specCases, rules: rule, seeAlso: seeAlso, projectContext: projectContext, usageSites: usageSites, usageCount: usageCount, documents: documents, own: own, related: related, initial: initial, outcomes: outcomes, outlineAttempts: attempts}
+	return reviewInput{
+		targets: strings.Join(paths, "\n"), dependencies: renderDependencies(u.Clues),
+		changeFiles: changeFilesExcludingCurrent, specCases: specCases, rules: rule, seeAlso: seeAlso,
+		projectContext: projectContext, usageSites: usageSites, usageCount: usageCount, documents: documents,
+		own: own, related: related, initial: initial, outcomes: outcomes, outlineAttempts: attempts,
+	}
+}
+
+// Resolve each target under the existing per-path precedence. Equal checklists
+// share one block without extending their scope to other members of the Unit.
+// +spec=Each target keeps its applicable path rules even when Formation joins several files.
+// +link=component://docs/review-pipeline.md
+func (a *Runner) unitRules(paths []string) string {
+	var order []string
+	members := map[string][]string{}
+	for _, path := range paths {
+		rule := a.resolveSystemRule(strings.ToLower(path))
+		if rule == "" {
+			continue
+		}
+		if len(members[rule]) == 0 {
+			order = append(order, rule)
+		}
+		members[rule] = append(members[rule], path)
+	}
+	var blocks []string
+	for _, rule := range order {
+		if len(members[rule]) == len(paths) {
+			return rule
+		}
+		blocks = append(blocks, "Apply only to "+strings.Join(members[rule], ", ")+"\n"+rule)
+	}
+	return strings.Join(blocks, "\n\n")
+}
+
+func renderDependencies(clues []unit.Clue) string {
+	var blocks []string
+	for _, c := range clues {
+		if c.Kind != unit.ClueDependency {
+			continue
+		}
+		label := "Within this Unit"
+		if c.Relation == unit.RelUsed {
+			label = "Across the Unit boundary (context only)"
+		}
+		blocks = append(blocks, label+"\n"+c.Text)
+	}
+	return strings.Join(blocks, "\n")
+}
+
+// Plan and R1 consume the same scope. Custom templates may still use the
+// current_file_path placeholder, which now carries all Unit paths.
+func (a *Runner) unitFields(input reviewInput, diff string, fields ...string) *strings.Replacer {
+	// Expand once so template-like text inside a patch, rule or plan stays literal.
+	return strings.NewReplacer(append(fields,
+		"{{current_system_date_time}}", a.currentDate,
+		"{{unit_paths}}", input.targets, "{{current_file_path}}", input.targets,
+		"{{unit_dependencies}}", input.dependencies,
+		"{{system_rule}}", input.rules, "{{change_files}}", input.changeFiles,
+		"{{diff}}", diff, "{{requirement_background}}", a.args.Background)...)
 }
 
 func (a *Runner) reviewMessages(u unit.Unit, input reviewInput, planResult string) []chat.AgentMessage {
 	rawMsgs := a.args.Template.MainTask.Messages
 	buildMessages := func(unitSource, relatedSource string) []chat.Message {
+		fields := a.unitFields(input, "(provided as a separate review diff message)",
+			"{{unit_source}}", unitSource, "{{related_source}}", relatedSource,
+			"{{usage_sites}}", input.usageSites, "{{spec_cases}}", input.specCases,
+			"{{project_context}}", input.projectContext, "{{see_also}}", input.seeAlso,
+			"{{repo_map}}", a.repoMap, "{{plan_guidance}}", planResult)
 		messages := make([]chat.Message, 0, len(rawMsgs))
 		for _, m := range rawMsgs {
 			content := m.Content
-			content = strings.ReplaceAll(content, "{{current_system_date_time}}", a.currentDate)
-			content = strings.ReplaceAll(content, "{{current_file_path}}", u.Path())
-			content = strings.ReplaceAll(content, "{{system_rule}}", input.rules)
-			content = strings.ReplaceAll(content, "{{change_files}}", input.changeFiles)
-			content = strings.ReplaceAll(content, "{{diff}}", "(provided as a separate review diff message)")
-			// High-confidence source already implied by the Unit is appended as
-			// separate File messages so early rounds do not fetch it again.
-			content = strings.ReplaceAll(content, "{{unit_source}}", unitSource)
-			content = strings.ReplaceAll(content, "{{related_source}}", relatedSource)
-			// Pre-grepped blast-radius map of the changed symbols.
-			content = strings.ReplaceAll(content, "{{usage_sites}}", input.usageSites)
-			content = strings.ReplaceAll(content, "{{requirement_background}}", a.args.Background)
-			content = strings.ReplaceAll(content, "{{spec_cases}}", input.specCases)
-			content = strings.ReplaceAll(content, "{{project_context}}", input.projectContext)
-			// Curated see-also pointers; the reviewer fetches content on demand.
-			content = strings.ReplaceAll(content, "{{see_also}}", input.seeAlso)
-			// Run-level ranked symbol map (real names, anti-guessing).
-			content = strings.ReplaceAll(content, "{{repo_map}}", a.repoMap)
-			// Always substitute the {{plan_guidance}} token so the literal placeholder
-			// never leaks into the rendered prompt. When the plan phase produced no
-			// output, strip the surrounding "### Review Plan (Optional)\n…\n\n" wrapper
-			// (any language variant) so the LLM does not see a dangling section header.
-			// Strip MUST run before ReplaceAll: the regex requires the literal
-			// {{plan_guidance}} token to be present; if we replace first, the token
-			// is gone and the wrapper can't be matched.
 			if planResult == "" {
 				content = stripEmptyPlanBlock(content)
 			}
-			content = strings.ReplaceAll(content, "{{plan_guidance}}", planResult)
+			content = fields.Replace(content)
 			messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 		}
 		return messages

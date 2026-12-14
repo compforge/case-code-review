@@ -47,10 +47,14 @@ func reviewCall(id, name string, arguments any) *chat.LLMResponse {
 	), StopReason: chat.StopReasonToolUse}}
 }
 func suspicion(id string) *chat.LLMResponse {
+	return suspicionAt(id, "a.go")
+}
+
+func suspicionAt(id, path string) *chat.LLMResponse {
 	return reviewCall(id, "submit_hypothesis", map[string]any{
-		"path": "a.go", "existing_code": "_ = 0", "content": id,
+		"path": path, "existing_code": "_ = 0", "content": id,
 		"trigger": id, "impact": id, "change_attribution": "changed assignment",
-		"evidence": []string{"a.go:4"}, "uncertainty": "verify caller", "category": "bug", "severity": "high",
+		"evidence": []string{path + ":4"}, "uncertainty": "verify caller", "category": "bug", "severity": "high",
 	})
 }
 func confirmed() *chat.LLMResponse {
@@ -287,7 +291,7 @@ func TestReview1SlotReleasedWhileReview2StillRuns(t *testing.T) {
 			}
 			switch r1Calls.Add(1) {
 			case 1:
-				return suspicion("first"), nil
+				return suspicionAt("first", req.Messages[1].TextContent()), nil
 			case 2:
 				<-r2Started
 				return reviewText("done"), nil
@@ -298,6 +302,7 @@ func TestReview1SlotReleasedWhileReview2StillRuns(t *testing.T) {
 		})
 		a, history := timeoutRunner(t, client)
 		defer history.Finalize()
+		a.args.Template.MainTask.Messages[1].Content = "{{unit_paths}}"
 		a.changes = append(a.changes, goDiff("b.go", 1))
 		findings, err := a.dispatchUnits(history.Context(context.Background()))
 		if err != nil || len(findings) != 1 {

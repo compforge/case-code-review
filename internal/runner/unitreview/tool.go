@@ -37,7 +37,7 @@ func HypothesisToolDef() llm.ToolDef {
 				"properties": map[string]any{
 					"path": map[string]any{
 						"type":        "string",
-						"description": "Repo-relative changed file containing the proposed comment anchor.",
+						"description": "Exact target path from this Unit containing the changed comment anchor.",
 					},
 					"content": map[string]any{
 						"type":        "string",

@@ -3,11 +3,17 @@
 {{change_files}}
 </other_changed_files>
 
-<current_file_path>{{current_file_path}}</current_file_path>
+<unit_paths>
+{{unit_paths}}
+</unit_paths>
 
-<current_file_diff>
+<unit_dependencies>
+{{unit_dependencies}}
+</unit_dependencies>
+
+<unit_diff>
 {{diff}}
-</current_file_diff>
+</unit_diff>
 
 Current time in the real world: {{current_system_date_time}}
 
@@ -18,4 +24,4 @@ Current time in the real world: {{current_system_date_time}}
 {{system_rule}}
 
 ### Task
-Please analyze the code changes above and output a structured review plan. Start with ```json
+Plan one investigation for this Unit. Trace behavior across the target paths, checking changed contracts against their callers. Use boundary links as context only. Return a structured review plan. Start with ```json
