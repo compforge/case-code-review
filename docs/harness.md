@@ -83,11 +83,11 @@ Assessment 或 warning；任何领域后处理都发生在 Harness 外。
 领域消息实现 `transcript.AgentMessage`，保留文件、来源、范围、优先级和可重取性等语义。
 `AgentMessage` 是 Harness 唯一的消息生命周期契约：普通 prompt 使用 `transcript.Message`；
 可识别的工具结果（例如 `read_files`）会重新提升为 `File` / `FileBatch`，因此后续压缩始终从 typed message
-视角出发。调用模型前通过 `ToMessage()` 投影成 CCR 模型消息，provider 协议序列化由 litellm 负责：
+视角出发。调用模型前通过 `ToMessage()` 投影成 CCR 模型消息，provider 协议序列化由 PiG AI 负责：
 
 ```text
 transcript.Message / msg.File / msg.Diff / msg.SearchResult
-   ── context lifecycle / ToMessage ──▶ transcript.Message ── litellm ──▶ provider API
+   ── context lifecycle / ToMessage ──▶ transcript.Message ── PiG AI ──▶ provider API
 ```
 
 Harness 接收完整的评审消息。CCR 在首次模型调用前可以按重要性将可重新读取的预加载材料缩为 outline 或 reference。进入工具循环后，按历史区间生成 checkpoint。领域消息的 `ToMessage()` 负责呈现已经选择的表示。
@@ -294,8 +294,11 @@ domain message 实现同一接口。Harness 把 tool、hook 和事件收敛为�
 
 ### Model routing ownership
 
-CCR keeps stage model selection, effort, review budgets and recording. The model router in `internal/llm` handles endpoint failover. The litellm providers handle the OpenAI-compatible and Anthropic protocols. Native Harness messages carry opaque provider replay state through
-CCR without rebuilding SDK requests.
+CCR keeps stage model selection, effort, review budgets and recording. The model router in `internal/llm` handles endpoint failover. PiG AI handles OpenAI-compatible Chat Completions and Anthropic Messages streams.
+Anthropic gateways must send named SSE events. PiG reads the event name before decoding its data.
+The adapter replays signatures only for the same endpoint and requested model, even when the server
+returns an alias. It retains raw tool argument deltas so a truncated call cannot silently become
+an executable tool call through JSON repair.
 
 A routed pool has one `routing.call_timeout_sec` budget (default 180 seconds).
 `routing.attempt_timeout_sec` optionally bounds each endpoint; when omitted the
@@ -318,7 +321,7 @@ supported. No cache-hit claim is inferred from prompt layout alone.
 All CCR model callers use CCR `ChatModel`, `LLMRequest`, `LLMResponse` and
 `Message` directly, including planning, relocation and context compression.
 Domain `AgentMessage.ToMessage()` is the sole projection into model messages;
-the provider adapter translates the projected blocks for litellm.
+the provider adapter translates the projected blocks for PiG AI.
 The Harness only repairs lossless tool argument drift, retaining native reasoning,
 stop reason, usage, metadata and opaque provider state.
 

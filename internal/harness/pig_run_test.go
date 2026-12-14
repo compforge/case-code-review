@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -52,7 +53,10 @@ func TestPiGValidatesAndReplaysToolCallsOverHTTP(t *testing.T) {
 	def.Function.Parameters["properties"] = map[string]any{"evidence": map[string]any{"type": "string"}}
 	def.Function.Parameters["required"] = []string{"evidence"}
 	accepted := 0
-	result, err := runExecution(t.Context(), ExecutionSpec{
+	// Bound the test if the outer PiG turn blocks its own provider queue.
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	result, err := runExecution(ctx, ExecutionSpec{
 		ChatModel: llm.NewModel(llm.ResolvedEndpoint{URL: server.URL, Protocol: "openai", Model: "test", Token: "fixture"}),
 		Messages:  []chat.AgentMessage{msg.Text("user", "review")}, ToolDefs: []llm.ToolDef{def},
 		MaxTurns: 2, CompletionTool: "code_comment", ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {

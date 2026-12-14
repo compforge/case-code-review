@@ -237,7 +237,18 @@ func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.Transcrip
 			r.specs = append(r.specs, chat.ToolSpec{Name: schema.Name, Description: schema.Description, Parameters: schema.Parameters})
 		}
 	}
-	result, err := r.request(ctx)
+	// The agent and PiG provider share a continuation queue. Yield the
+	// agent turn while CCR waits for the provider to publish its events.
+	var result chat.ModelResult
+	if turn := ai.StreamObservationFromContext(ctx); turn != nil {
+		err = turn.Await(func() error {
+			var callErr error
+			result, callErr = r.request(ctx)
+			return callErr
+		})
+	} else {
+		result, err = r.request(ctx)
+	}
 	if err != nil {
 		return nil, err
 	}
