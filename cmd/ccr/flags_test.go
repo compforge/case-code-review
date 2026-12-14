@@ -60,9 +60,18 @@ func TestReviewTokenBudgetFlag(t *testing.T) {
 }
 
 func TestReviewMaxUnitsFlag(t *testing.T) {
-	opts, err := parseReviewFlags([]string{"--max-units", "12"})
-	if err != nil || opts.maxUnits != 12 {
-		t.Fatalf("maxUnits=%d err=%v", opts.maxUnits, err)
+	for _, tc := range []struct {
+		args []string
+		want int
+	}{
+		{nil, 10},
+		{[]string{"--max-units", "0"}, 0},
+		{[]string{"--max-units", "12"}, 12},
+	} {
+		opts, err := parseReviewFlags(tc.args)
+		if err != nil || opts.maxUnits != tc.want {
+			t.Fatalf("args=%v maxUnits=%d want=%d err=%v", tc.args, opts.maxUnits, tc.want, err)
+		}
 	}
 	if _, err := parseReviewFlags([]string{"--max-units", "-1"}); err == nil {
 		t.Fatal("negative max units accepted")
