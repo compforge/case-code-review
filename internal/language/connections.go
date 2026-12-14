@@ -2,9 +2,7 @@ package language
 
 import cg "github.com/compforge/codegraph"
 
-// Connection carries RepoKit's graph-backed grouping evidence into review recording.
-//
-// +why=`RepoKit owns Fragment grouping; CCR records its evidence without rebuilding dependency connections`
+// Connection records the source evidence behind a review grouping decision.
 // +link=component://docs/unit-model.md
 type Connection struct {
 	Snapshot   string          `json:"snapshot"`

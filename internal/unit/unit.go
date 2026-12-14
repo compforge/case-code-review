@@ -4,10 +4,10 @@
 package unit
 
 import (
-	"github.com/compforge/repokit/toolkit/go"
 	"strings"
 
 	"github.com/compforge/go-stdx/slicesx"
+	"github.com/compforge/repokit/toolkit/go"
 	"github.com/qiankunli/case-code-review/internal/language"
 )
 
@@ -57,10 +57,8 @@ type Fragment struct {
 // per Unit. It groups Fragments and carries the Clues found for that scope.
 // change.Change is upstream of this (the Splitter consumes it) and does not flow
 // past the split.
-type RepoUnit = repokit.Unit
-
 type Unit struct {
-	Repo RepoUnit
+	Counts repokit.ElementCounts
 	// ID is a stable identity for telemetry/span naming.
 	ID string
 	// Scope is how this Unit's Fragments were grouped.

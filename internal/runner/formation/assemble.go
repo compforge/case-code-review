@@ -9,15 +9,14 @@ import (
 	"github.com/qiankunli/case-code-review/internal/language"
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
+	"github.com/qiankunli/case-code-review/internal/runner/formation/grouping"
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
 const DefaultGroupDiffTokens = 8000
 const maxGroupFiles = 5
 
-// CCR owns token accounting, review state, clues and Session output; repokit
-// owns Fragment/Unit grouping and graph-backed merge decisions.
-func formRepositoryUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
+func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 	ctx := config.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -30,15 +29,18 @@ func formRepositoryUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 	if config.Analyzer != nil {
 		after = config.Analyzer.Repository().Graph
 	}
-	input := config.Diff.WithGraphs(before, after)
-	if config.Changes != nil {
-		input.Changes = config.Changes
+	changes := config.Changes
+	if changes == nil {
+		changes = config.Diff.Changes
 	}
+	selected := make([]repokit.Change, 0, len(changes))
 	paths := map[string]bool{}
-	for _, ch := range input.Changes {
-		if config.Exclude == nil || !config.Exclude(ch) {
-			paths[ch.Path()] = true
+	for _, ch := range changes {
+		if config.Exclude != nil && config.Exclude(ch) {
+			continue
 		}
+		paths[ch.Path()] = true
+		selected = append(selected, ch)
 	}
 	// The count ceiling limits weak namespace packing. Evidenced relations and
 	// file-local packing continue within capacity even below this ceiling.
@@ -46,12 +48,18 @@ func formRepositoryUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 	if config.MaxUnits > 0 {
 		maxUnits = min(maxUnits, config.MaxUnits)
 	}
-	result, err := repokit.FormUnits(ctx, input, repokit.UnitOptions{Exclude: config.Exclude, FileOnly: !config.CallChain, MaxUnits: maxUnits, MaxFiles: maxGroupFiles, MaxChangedLines: 300, MaxDiffSize: tokenLimit, DiffSize: llm.CountTokens})
+	result, err := grouping.Form(ctx, grouping.Input{
+		Changes: selected, Before: before, After: after,
+		Options: grouping.Options{
+			FileOnly: !config.CallChain, MaxUnits: maxUnits, MaxFiles: maxGroupFiles,
+			MaxChangedLines: 300, MaxDiffSize: tokenLimit, DiffSize: llm.CountTokens,
+		},
+	})
 	if err != nil {
 		finish(err)
 		return nil, err
 	}
-	fragments, err := unit.BindFragments(ctx, result.Fragments, result.Changes, config.RepoDir, config.Analyzer, config.Before)
+	fragments, err := unit.BindFragments(ctx, result.Fragments, selected, config.RepoDir, config.Analyzer, config.Before)
 	if err != nil {
 		finish(err)
 		return nil, err
@@ -60,7 +68,7 @@ func formRepositoryUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 	for _, f := range fragments {
 		byID[unit.FragmentID(f)] = f
 	}
-	report := GroupingReport{InitialUnits: len(paths), MaxUnits: maxUnits, FinalUnits: len(result.Units), LimitExceeded: result.LimitExceeded}
+	report := GroupingReport{InitialUnits: len(paths), MaxUnits: maxUnits, Diagnostics: result.Diagnostics}
 	for _, s := range result.Steps {
 		step := GroupingStep{Strategy: s.Strategy, InputUnits: s.InputUnits, OutputUnits: s.OutputUnits, BudgetBlocked: s.BudgetBlocked}
 		if s.Strategy == "namespace" {
@@ -81,13 +89,6 @@ func formRepositoryUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 			config.OnStep(ctx, step)
 		}
 	}
-	convert := func(es []repokit.FragmentRelation) []unit.GroupingEvidence {
-		var out []unit.GroupingEvidence
-		for _, e := range es {
-			out = append(out, unit.GroupingEvidence{Before: e.Before, FromFragment: e.FromFragment, ToFragment: e.ToFragment, Link: language.Connection(e.Link)})
-		}
-		return out
-	}
 	var out []unit.Unit
 	for _, formed := range result.Units {
 		// Review policy applies after grouping so imports can still join code Units.
@@ -99,10 +100,9 @@ func formRepositoryUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 			fs = append(fs, byID[id])
 		}
 		u := unit.NewRelatedUnit(fs)
-		u.Repo = formed
-		u.ID = formed.ID
-		u.Grouping = convert(formed.Relations)
-		u.Boundaries = convert(formed.Boundaries)
+		u.Counts = formed.Counts
+		u.Grouping = formed.Relations
+		u.Boundaries = formed.Boundaries
 		u.DiffTokens = formed.DiffSize
 		u.BudgetExceeded = formed.BudgetExceeded || u.DiffTokens > tokenLimit
 		if len(u.Paths()) == 1 {

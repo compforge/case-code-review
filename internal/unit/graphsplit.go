@@ -11,6 +11,9 @@ import (
 // FragmentID reuses repokit's identity; review context cannot change a target ID.
 func FragmentID(f Fragment) string { return repokit.FragmentID(f.RepositoryFragment()) }
 
+// IDForFragments identifies a review unit by its sorted member IDs.
+func IDForFragments(ids []string) string { return reviewID("unit", ids...) }
+
 // NewRelatedUnit gives graph-grouped and file-coalesced Units collision-resistant
 // identities. Fragments keep their exact diffs; scope only describes the view.
 func NewRelatedUnit(fs []Fragment) Unit {
@@ -20,7 +23,7 @@ func NewRelatedUnit(fs []Fragment) Unit {
 	for _, f := range fragments {
 		ids = append(ids, FragmentID(f))
 	}
-	id := reviewID("unit", ids...)
+	id := IDForFragments(ids)
 	scope, formed := ScopeRelated, FormedGraph
 	if len(fragments) == 1 {
 		scope, formed = ScopeFile, FormedFile

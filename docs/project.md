@@ -79,8 +79,7 @@ RepoKit 在捕获 Change 时保存 Tags。CodeGraph 维护通用材料分类，C
 CCR 默认不为 generated、test_fixture、dependency、build_output、cache、minified、review_data、tooling
 材料启动独立评审。测试源码保留 `test` 标签且默认可评审；`test_fixture` 仍默认排除。
 分析准入与评审选择独立：显式 include 不移除标签，也不自动把材料加入源码图或赋予解析能力。
-CCR 将选择策略通过
-`repokit.UnitOptions.Exclude` 传入，RepoKit 在 Change 进入 Fragment / Unit 之前执行排除；
+Formation 在调用 RepoKit 拆分 Fragment 前执行评审选择策略。
 原始 Diff 保留用于上下文，排除文件不生成 Fragment 或 Unit。Scan 使用同一套
 TagMatcher 分类规则和 CCR 排除策略。manifest 标签本身不排除文件，普通 manifest/lock 仍按 Component
 提供上下文；位于依赖或构建产物目录中的 manifest/lock 则受对应类别的排除策略约束。
