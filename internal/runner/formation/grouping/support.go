@@ -6,11 +6,12 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 
 	cg "github.com/compforge/codegraph"
 )
 
-// +spec=`Document and directory dependencies only rank existing symbol links. Compare their support separately because both projections can cite the same original relation.`
+// +spec=`At the Symbol level, aggregate dependencies only rank existing links. Compare their support separately because both projections can cite the same original relation.`
 // +link=component://docs/unit-model.md
 func rankDependencies(ctx context.Context, edges []Relation, fs map[string]Fragment, before, after *cg.Graph) error {
 	type pair struct{ from, to string }
@@ -51,16 +52,12 @@ func rankDependencies(ctx context.Context, edges []Relation, fs map[string]Fragm
 				nodes[c.directory.from], nodes[c.directory.to] = true, true
 			}
 		}
-		rows, err := g.Query(ctx, `
-			MATCH (s)-[r:depends_on]->(t)
-			WHERE s.id IN $ids AND t.id IN $ids AND r.confidence IN ['exact','scoped']
-			RETURN r`, map[string]any{"ids": slices.Sorted(maps.Keys(nodes))})
+		edges, err := dependencies(ctx, g, nodes)
 		if err != nil {
-			return fmt.Errorf("rank document and directory dependencies in snapshot %s: %w", g.Snapshot(), err)
+			return err
 		}
 		support[side] = map[pair]int{}
-		for _, row := range rows {
-			r := row["r"].(cg.Relation)
+		for _, r := range edges {
 			support[side][pair{r.Source, r.Target}] = len(r.SourceRelationIDs)
 		}
 	}
@@ -73,4 +70,21 @@ func rankDependencies(ctx context.Context, edges []Relation, fs map[string]Fragm
 		}
 	}
 	return nil
+}
+
+func dependencies(ctx context.Context, g *cg.Graph, nodes map[string]bool) ([]cg.Relation, error) {
+	rows, err := g.Query(ctx, `
+			MATCH (s)-[r:depends_on]->(t)
+			WHERE s.id IN $ids AND t.id IN $ids AND r.confidence IN ['exact','scoped']
+			RETURN r`, map[string]any{"ids": slices.Sorted(maps.Keys(nodes))})
+	if err != nil {
+		return nil, fmt.Errorf("query dependencies in snapshot %s: %w", g.Snapshot(), err)
+	}
+
+	out := make([]cg.Relation, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, row["r"].(cg.Relation))
+	}
+	slices.SortFunc(out, func(a, b cg.Relation) int { return strings.Compare(a.ID, b.ID) })
+	return out, nil
 }

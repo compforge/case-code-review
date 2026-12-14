@@ -90,6 +90,10 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 		}
 	}
 	edges := result.Relations
+	within, centers, links, err := symbolCommunities(ctx, byID, edges)
+	if err != nil {
+		return Result{}, err
+	}
 	size := func(ids []string) (int, int64, int) {
 		files := map[string]bool{}
 		var lines int64
@@ -136,7 +140,7 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 			groups = append(groups, ids)
 			continue
 		}
-		local, n, decisions, e := localGroups(ctx, ids, byID, edges, fits)
+		local, n, decisions, e := localGroups(ctx, ids, byID, within, fits)
 		if e != nil {
 			return Result{}, e
 		}
@@ -148,26 +152,64 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 	result.Steps = append(result.Steps, Step{Strategy: "local", InputUnits: len(fs), OutputUnits: len(groups), BudgetBlocked: blocked})
 	initial := len(groups)
 	var decisions []Merge
-	// A count ceiling must not cut a supported dependency chain. Only capacity
-	// limits can prevent semantic merges, even when already below MaxUnits.
+	// Resolve internal dependencies even below the count ceiling. Retain
+	// cross-community links as boundaries for review or later contraction.
 	if !opts.FileOnly {
-		groups, blocked, decisions, err = mergeEdges(ctx, groups, edges, byID, fits, func(e Relation) bool {
+		groups, blocked, decisions, err = mergeEdges(ctx, groups, within, byID, fits, func(e Relation) bool {
 			return byID[e.FromFragment].Path != byID[e.ToFragment].Path && relationStrength(e, byID) < 2
-		})
+		}, nil)
 		if err != nil {
 			return Result{}, err
 		}
 		result.Decisions = append(result.Decisions, decisions...)
+		// A partial or weak community can otherwise strand a directly
+		// connected edit in a separate review, even with spare capacity.
+		var extra []Merge
+		var n int
+		groups, n, extra, err = mergeEdges(ctx, groups, edges, byID, fits, func(e Relation) bool {
+			return centers[e.FromFragment] != centers[e.ToFragment] && relationStrength(e, byID) < 2
+		}, centers)
+		if err != nil {
+			return Result{}, err
+		}
+		blocked += n
+		result.Decisions = append(result.Decisions, extra...)
 		result.Steps = append(result.Steps, Step{Strategy: "relations", InputUnits: initial, OutputUnits: len(groups), BudgetBlocked: blocked})
 	}
 	if !opts.FileOnly && opts.MaxUnits > 0 {
 		initial = len(groups)
-		groups, blocked, decisions, err = coalesceFiles(ctx, groups, byID, fits)
+		groups, blocked, decisions, err = coalesceFiles(ctx, groups, byID, centers, fits)
 		if err != nil {
 			return Result{}, err
 		}
 		result.Decisions = append(result.Decisions, decisions...)
 		result.Steps = append(result.Steps, Step{Strategy: "file", InputUnits: initial, OutputUnits: len(groups), BudgetBlocked: blocked})
+	}
+	if !opts.FileOnly && opts.MaxUnits > 0 && len(groups) > opts.MaxUnits {
+		c := coarsener{groups: groups, fs: byID, limit: opts.MaxUnits, fits: fits, report: &result}
+		if err := c.contract(ctx, links); err != nil {
+			return Result{}, err
+		}
+		if len(c.groups) > opts.MaxUnits {
+			keys := map[string]string{}
+			for id, f := range byID {
+				keys[id] = f.Path
+			}
+			if err := c.buckets(ctx, "document_locality", keys); err != nil {
+				return Result{}, err
+			}
+		}
+		for _, directory := range []bool{false, true} {
+			if err := c.aggregate(ctx, localGraphs, directory); err != nil {
+				return Result{}, err
+			}
+		}
+		if len(c.groups) > opts.MaxUnits {
+			if err := c.directories(ctx, opts.ComponentRoots); err != nil {
+				return Result{}, err
+			}
+		}
+		groups = c.groups
 	}
 	if !opts.FileOnly && opts.MaxUnits > 0 && len(groups) > opts.MaxUnits {
 		initial = len(groups)
@@ -187,6 +229,9 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 		}
 		u.Counts = countElements(members)
 		for _, id := range ids {
+			if centers[id] == id {
+				u.Representatives = append(u.Representatives, id)
+			}
 			u.Paths = append(u.Paths, byID[id].Path)
 		}
 		u.Paths = uniqueIDs(u.Paths)

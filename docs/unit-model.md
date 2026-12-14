@@ -13,7 +13,7 @@ Language 负责源码绑定，Formation 在范围确定后收集 Clue。
 多个 Unit 可以共享 import 上下文。校验编辑覆盖时，每个 Fragment 只计一次。
 
 ```text
-Diff → Fragments → Build Local Graph → Query Relations → Constrained Graph Partitioning → Review Units
+Diff → Fragments → Build Local Graph → Query Relations → Communities → Constrained Graph Partitioning → Review Units
 
 Git Change ─▶ Component / FileRole
                    ├─ source ─▶ Fragment ─────────────▶ Unit{Fragments, Clues, Review State}
@@ -46,7 +46,7 @@ Project 分类完成后才进入 formation；Clue 在 Unit scope 最终确定后
 
 把分组看作有容量约束的图划分。顶点是有源码范围的 Fragment，边是同一快照内能连接两处编辑的证据。
 目标是在保留编辑覆盖的前提下，让强相关改动尽量由同一次 R1 调查，减少多条流水线重复读取同一批材料。
-`internal/runner/formation/grouping` 按优先级逐步合并，采用贪心策略，不保证得到全局最少的 Unit。
+`internal/runner/formation/grouping` 先依据代码关系发现社区，再按容量和数量约束逐步收拢。优先保留能解释改动的最细粒度，数量上限不要求凑满。
 
 #### 局部图的边界
 
@@ -64,12 +64,22 @@ Formation 分别在 before 和 after 图中按路径、声明范围和身份绑�
 参数化 Cypher 查询保留声明依赖和导入导出绑定。使用位置通过 `occurs_in` 和 `binds_to` 定位，别名可继续沿 `aliases` 解析。
 分组接受 `exact`、`scoped` 关系。两个函数仅仅调用同一个未修改的函数时，缺少直接连接改动的边。
 
-#### 候选如何竞争容量
+#### 先找一起评审的理由
 
-1. 文件内先合并同一声明的编辑，再处理包含和直接依赖。import 按证据附到使用者，多个 Unit 可以引用同一 import Fragment。
-2. 跨文件优先处理包含关系，再处理调用、引用等依赖。同类候选先比较是否触及改动行，再比较 Symbol 置信度。
-3. 如果跨文件依赖涉及至少三个路径，查询同侧同方向的 Document 和 Directory `depends_on`。同优先级候选先比较文件对的原始关系数量，再比较目录对的数量。两个层次可能引用同一事实，因此分别排序。聚合边只调整已有候选的顺序。
-4. 在容量内继续归并同文件的组，优先选择源码距离近的声明。数量仍超过软上限时，按最具体的共同 namespace 归并并保留证明路径。仅有目录邻接不能证明共同 namespace。
+例如，改动的 `api/entry.go` 调用了同样改动的 `storage/save.go`，旁边还有一份无关的 `api/list.go`。如果一个 Unit 只能容纳两份改动，先把调用双方放在一起。跨目录的继承、实现和覆写关系同样优先于目录邻近。
+
+1. 将两侧已绑定的 Symbol 关系投影到 Fragment。CodeGraph 执行无权 Leiden，重复边、反向边在计算时只计一次。原始方向和证据仍保留给 R1。孤立点分别保留，import 只作为有证据的共享上下文。
+2. 社区内部边的端点数大于跨组边在本组的端点数时，采用该社区。内部邻居最多的成员提供调查入口，并列按 ID 选择。一个 Unit 最多向 Plan 和 R1 提供 8 个可绑定的代表 Symbol。文件内优先合并同一声明的编辑，再处理包含关系和直接依赖。
+3. 跨文件优先合并社区内部的直接依赖。候选竞争容量时，包含关系优先，接着是调用、继承、实现和覆写，再处理普通引用。同档候选依次比较改动行是否触及、置信度、文件对和目录对的依赖支持。两层聚合边可能引用相同事实，各自排序。容量拆开的组中，未保留代表的部分仍可沿直接关系归组。
+4. 同文件的剩余片段优先就近归组。含不同社区代表的两组在此保留各自边界。
+
+#### 数量仍超限时怎么收拢
+
+每次合并前校验容量，满足数量上限就停止收拢。例如 100 个文件形成 8 个可容纳的社区，`--max-units 10` 保留 8 组，改为 7 时只需成功合并一对。
+
+- 将已有组收缩成节点，保留组间直接关系，再做社区发现。若本轮无法合并社区内部的候选，先尝试仍有直接关系的组。
+- 再尝试同文件归组。按快照分别对 Document、Directory 的 `depends_on` 运行社区发现。组内所有成员必须指向同一个社区才参与该轮归并。
+- 最后使用 Component 内的目录邻近性。先看同一目录，再将最深的目录逐层提升至父目录。仅凭路径不会跨 Component 或给归属未知的文件指定根。共同 namespace 仍可通过独立的语义证明提供归组依据。以上收拢均不生成新的 Symbol 证据。
 
 例如 `Entry` 同时调用改动过的 `Left` 和 `Right`，三个声明分别位于三个文件。假设预算只够合并两个文件，两个调用都触及改动行且置信度相同。
 若入口文件到左侧文件有两条原始依赖，到右侧只有一条，优先合并 `Entry` 与 `Left`。`Right` 保留在另一组，跨 Unit 的调用作为边界证据。
@@ -79,11 +89,11 @@ Formation 分别在 before 和 after 图中按路径、声明范围和身份绑�
 
 | 约束 | 处理方式 |
 |---|---|
-| 合并容量 | 默认最多 5 个文件、300 行增删，diff 另受 token 预算约束。候选超限时保留分组和跨组证据。单个不可再拆的超限目标保留并标记 `budget_exceeded` |
+| 合并容量 | 默认最多 5 个文件。显式指定低于入选文件数的正数上限时，允许更大的文件组。两种情况都限制 300 行增删和 diff token 预算。候选超限时保留分组和跨组证据。单个不可再拆的超限目标保留并标记 `budget_exceeded` |
 | 数量目标 | `--max-units=0` 使用入选文件数，正值取它与文件数的较小值。强关系和同文件合并可继续低于这个值。无法满足时记录 `limit_exceeded` |
 | 关闭 `callchain` | 直接按文件聚合，跳过关系分组查询。大文件仍可能超过预算 |
 | Symbol 查询预算耗尽 | 丢弃不完整的关系集合，保留编辑并记录 `grouping_query_budget` |
-| 聚合查询预算耗尽 | 保留完整的 Symbol 关系，舍弃两侧的聚合排序数据，记录 `grouping_support_budget` |
+| 聚合查询预算耗尽 | 保留完整的 Symbol 关系，舍弃两侧的聚合排序数据，记录 `grouping_support_budget`。收拢阶段单侧查询超限时跳过该侧，记录 `grouping_document_budget` 或 `grouping_directory_budget` |
 
 在 `ccr review --dry-run --format json` 中查看 `grouping.steps` 的分组数量与预算阻挡，再用每个 Unit 的 `grouping` 和 `boundaries` 比较合并与切断的关系。非零的 `document_support`、`directory_support` 表示聚合排序依据。字段缺省也可能是跳过了查询。
 

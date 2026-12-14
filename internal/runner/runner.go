@@ -940,9 +940,16 @@ func (a *Runner) splitUnits(ctx context.Context) ([]unit.Unit, error) {
 	if a.args.Template.MaxTokens > 0 {
 		groupDiffTokens = min(groupDiffTokens, max(1, a.args.Template.MaxTokens/2))
 	}
+	roots := map[string]string{}
+	for path, selection := range a.fileSelections {
+		if selection.HasComponent {
+			roots[path] = selection.Component.Root
+		}
+	}
 	units, err := formation.Form(formation.Config{
-		Context:  ctx,
-		MaxUnits: a.args.MaxUnits,
+		ComponentRoots: roots,
+		Context:        ctx,
+		MaxUnits:       a.args.MaxUnits,
 		OnGrouped: func(report formation.GroupingReport) {
 			a.grouping = report
 			if report.LimitExceeded && a.executor != nil {
