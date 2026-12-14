@@ -111,11 +111,7 @@ func (c *ZoneCompactor) Compact(ctx context.Context, input chat.CompactInput, re
 func (c *ZoneCompactor) summarize(ctx context.Context, input chat.CompactInput, reason chat.CompactReason, start, end int) (*chat.HistoryReplacement, error) {
 	scope := input
 	scope.Messages = input.Messages[start:end]
-	if build := input.BuildRequest; build != nil {
-		scope.BuildRequest = func(ctx context.Context, prefix []chat.AgentMessage) (chat.LLMRequest, error) {
-			return build(ctx, input.Messages[:start+len(prefix)])
-		}
-	}
+	scope.Prefix = input.Messages[:start]
 	change, err := c.Summary.Compact(ctx, scope, reason)
 	if err != nil || change == nil {
 		return nil, err

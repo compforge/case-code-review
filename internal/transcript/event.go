@@ -95,7 +95,6 @@ type Event struct {
 
 type RunProgress struct {
 	EndReason        EndReason
-	Active           bool
 	CompletedTurns   int
 	LengthRecoveries int
 	ToolCalls        int
@@ -105,9 +104,8 @@ type RunProgress struct {
 type AgentState struct {
 	Messages   []AgentMessage `codec:"messages"`
 	Artifacts  []Artifact     `codec:"artifacts"`
-	Tools      []Tool
-	TotalUsage Usage       `codec:"totalusage"`
-	Progress   RunProgress `codec:"progress"`
+	TotalUsage Usage          `codec:"totalusage"`
+	Progress   RunProgress    `codec:"progress"`
 }
 
 type AgentSnapshot struct {

@@ -36,10 +36,6 @@ func (r *piRun) onPiEvent(event pi.AgentEvent) error {
 		r.emit(chat.Event{Type: chat.EventAgentStart})
 	case pi.TurnStartEvent:
 		r.emit(chat.Event{Type: chat.EventTurnStart, TurnIndex: r.summary.TurnCount + 1, Timestamp: ev.Timestamp})
-	case pi.MessageEndEvent:
-		if messages, ok := ev.Message.Custom["messages"].([]chat.AgentMessage); ok {
-			r.commit(messages...)
-		}
 	case pi.ToolExecutionStartEvent:
 		r.startTool(r.toolID(ev.ToolCallID, ""), chat.ToolCall{ID: ev.ToolCallID, Name: ev.ToolName, Args: ev.Args})
 	case pi.ToolExecutionEndEvent:

@@ -13,6 +13,7 @@ import (
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	"github.com/qiankunli/case-code-review/internal/recording"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
@@ -90,5 +91,92 @@ func TestPiGFailedProviderStopCannotComplete(t *testing.T) {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}
 		})
+	}
+}
+
+// +case:id=pig_lane_steering,desc=`an interrupted reply is continued and a later provider request fails`,expect=`PiG admits the reminder once and the next Lane run sees the committed messages without a synthetic error response`
+func TestPiGLaneOnlyRetainsAcceptedMessages(t *testing.T) {
+	lane := &LoopSession{}
+	defer lane.Close()
+	partial := textResponse("partial-evidence")
+	partial.Message.StopReason = chat.StopReasonLength
+	partial.Message.Content[0].ProviderState = &chat.ProviderState{Provider: "fixture", Data: json.RawMessage(`{"signature":"opaque"}`)}
+	failed := textResponse("failed-output")
+	failed.Message.StopReason = chat.StopReasonError
+	model := &scriptedClient{responses: []*chat.LLMResponse{partial, failed, textResponse("complete")}}
+	spec := ExecutionSpec{LoopSession: lane, ChatModel: model, Messages: []chat.AgentMessage{chat.UserMsg("first task")}, MaxTurns: 3, NaturalCompletion: true}
+	first, err := runExecution(t.Context(), spec)
+	if err == nil || first.State != OutcomeLLMError || first.Turns != 1 {
+		t.Fatalf("first result=%+v error=%v", first, err)
+	}
+	spec.Messages = []chat.AgentMessage{chat.UserMsg("next task")}
+	next, err := runExecution(t.Context(), spec)
+	if err != nil || next.State != OutcomeCompleted || next.Turns != 1 {
+		t.Fatalf("next result=%+v error=%v", next, err)
+	}
+	requests := model.Requests()
+	if len(requests) != 3 {
+		t.Fatalf("got %d requests", len(requests))
+	}
+	for i, request := range requests[1:] {
+		text := requestText(request)
+		if len(request.Messages) != 3+i || strings.Count(text, "first task") != 1 || strings.Count(text, "Continue from where you stopped") != 1 || strings.Contains(text, "failed-output") {
+			t.Fatalf("unexpected request %d: %s", i+2, text)
+		}
+		if state := request.Messages[1].Content[0].ProviderState; state == nil || string(state.Data) != `{"signature":"opaque"}` {
+			t.Fatalf("lost provider state at request %d", i+2)
+		}
+	}
+}
+
+// +case:id=pig_compaction_exposure,desc=`the first projection deduplicates a file and triggers compaction`,expect=`the summary sees task, primary diff and raw history while the recorded conversation projection exposes only retained material`
+func TestPiGCompactionPreservesAnchorsAndRecordsDispatchedContext(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	rec := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
+	defer rec.Finalize()
+	var body strings.Builder
+	body.WriteString("File: a.go (Total lines: 100)\nIS_TRUNCATED: false\nLINE_RANGE: 1-100\n")
+	for i := 1; i <= 100; i++ {
+		fmt.Fprintf(&body, "%d|func Sample%d(){}\n", i, i)
+	}
+	file := msg.NewFile("a.go", 1, 100, 100, body.String())
+	messages := []chat.AgentMessage{
+		msg.FixedText("user", "verify the change"),
+		msg.NewDiff([]string{"diff.go"}, "+required change").ConfigureReviewSource(nil),
+		file, file,
+	}
+	tokens, err := chat.EstimateRequestTokens(chat.LLMRequest{Messages: chat.ToMessages(ProjectContext(messages, msg.Artifacts(messages), true))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := &scriptedClient{responses: []*chat.LLMResponse{textResponse("condensed evidence"), textResponse("complete")}}
+	result, err := runExecution(t.Context(), ExecutionSpec{
+		ChatModel: model, Messages: messages, ContextWindow: tokens + tokens/10, FileDedupEnabled: true, MaxTurns: 1, NaturalCompletion: true,
+		Session: rec, Scope: recording.Scope{ID: "unit-1"},
+	})
+	if err != nil || result.State != OutcomeCompleted {
+		t.Fatalf("result=%+v error=%v", result, err)
+	}
+	requests := model.Requests()
+	if len(requests) != 2 {
+		t.Fatalf("got %d calls", len(requests))
+	}
+	for i, wantCopies := range []int{2, 0} {
+		text := requestText(requests[i])
+		if !strings.Contains(text, "verify the change") || !strings.Contains(text, "+required change") || strings.Count(text, "func Sample1()") != wantCopies {
+			t.Fatalf("wrong evidence in request %d: %.200s", i, text)
+		}
+	}
+	if !strings.Contains(requestText(requests[1]), "condensed evidence") {
+		t.Fatal("summary not committed")
+	}
+	rec.Finalize()
+	records := readExecutionRecords(t, rec, "context_projected")
+	if len(records) != 1 {
+		t.Fatalf("got %d conversation projections", len(records))
+	}
+	items, _ := records[0]["items"].([]any)
+	if len(items) != 1 || items[0].(map[string]any)["kind"] != "diff" {
+		t.Fatalf("recorded exposure differs from review request: %v", items)
 	}
 }

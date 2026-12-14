@@ -23,12 +23,6 @@ func (e *Execution) newModelExecutor(timing *executionOperations, observe func(c
 	})
 }
 
-func (e *Execution) observeModelRequest(event chat.Event) {
-	if event.Type == chat.EventModelRequest && event.Execution.ParentID == "" {
-		e.contextManager.observeRequest(*event.Execution)
-	}
-}
-
 // recordModel applies review budgets and attribution to conversation and summary calls.
 func (e *Execution) recordModel() chat.ModelMiddleware {
 	return func(ctx context.Context, call chat.ModelExecution, next chat.ModelExecuteFunc) (chat.ModelResult, error) {

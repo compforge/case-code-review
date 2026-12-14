@@ -3,7 +3,7 @@ package memory
 import (
 	"context"
 	"fmt"
-	"reflect"
+	"slices"
 	"strings"
 
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
@@ -72,20 +72,19 @@ func (c *FullSummaryConfig) Compact(ctx context.Context, in chat.CompactInput, _
 		raw[i] = item.Raw()
 	}
 	source := chat.ToMessages(raw)
-	req := chat.LLMRequest{Messages: source}
-	if in.BuildRequest != nil {
+	// Projecting the interval together with its anchors can collapse
+	// duplicate files. Preserve the raw interval and its exact message count.
+	var prefix []chat.Message
+	if in.ProjectPrefix != nil && len(in.Prefix) > 0 {
 		var err error
-		req, err = in.BuildRequest(ctx, history)
+		prefix, err = in.ProjectPrefix(ctx, in.Prefix)
 		if err != nil {
 			return nil, err
 		}
+	} else {
+		prefix = chat.ToMessages(in.Prefix)
 	}
-	// A projected prefix may contain stubs. Keep the source represented by
-	// the interval being replaced, even if it is absent from the provider view.
-	if len(req.Messages) < len(source) || !reflect.DeepEqual(req.Messages[len(req.Messages)-len(source):], source) {
-		req.Messages = source
-	}
-	req.Tools = nil
+	req := chat.LLMRequest{Messages: slices.Concat(prefix, source)}
 	reserve := c.ReserveTokens
 	if reserve == 0 {
 		reserve = 1024

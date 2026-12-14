@@ -25,20 +25,26 @@ type piRun struct {
 	*Execution
 	timing      *executionOperations
 	runID       string
-	state       chat.AgentState
+	usage       chat.Usage
+	accepted    map[*pi.AssistantMessage][]chat.AgentMessage
 	materials   *msg.MaterialSet
 	summary     chat.RunSummary
 	executor    *chat.ModelExecutor
 	specs       []chat.ToolSpec
 	call        chat.Execution
 	response    chat.Message
-	pending     string
+	agent       *pi.Agent
+	streamErr   error
 	compactions int
 	events      sync.Mutex
 }
 
 func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runID string, state chat.AgentState, prompts []chat.AgentMessage) chat.Event {
-	r := &piRun{Execution: e, timing: timing, runID: runID, state: state, materials: msg.NewMaterialSet(state.Artifacts)}
+	r := &piRun{
+		Execution: e, timing: timing, runID: runID, usage: state.TotalUsage,
+		accepted:  make(map[*pi.AssistantMessage][]chat.AgentMessage),
+		materials: msg.NewMaterialSet(state.Artifacts),
+	}
 	r.summary = chat.RunSummary{
 		TurnCount:        state.Progress.CompletedTurns,
 		ToolCalls:        state.Progress.ToolCalls,
@@ -46,32 +52,46 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 		LengthRecoveries: state.Progress.LengthRecoveries,
 	}
 	r.executor = e.newModelExecutor(timing, func(ev chat.Event) {
-		e.observeModelRequest(ev)
+		// Projections used for admission may be superseded by compaction.
+		// Only publish the view associated with this conversation attempt.
+		if ev.Type == chat.EventModelRequest && ev.Execution.ParentID == "" {
+			items := e.contextManager.observeRequest(*ev.Execution)
+			r.emit(chat.Event{Type: chat.EventContextProjected, Execution: ev.Execution, ContextItems: items})
+		}
 		r.emit(ev)
 	})
 	var tools []pi.AgentTool
 	for _, t := range e.tools {
 		tools = append(tools, piTool{Tool: t, run: r})
 	}
-	var inputs []pi.AgentMessage
-	if len(prompts) > 0 {
-		inputs = []pi.AgentMessage{{Custom: map[string]any{"role": "reviewInput", "messages": prompts}}}
-	}
 	stop := chat.EndReasonStop
 	var err error
 	if r.summary.TurnCount >= e.spec.MaxTurns {
 		stop = chat.EndReasonMaxTurns
 	} else {
-		config := pi.AgentLoopConfig{
-			Model:          &ai.Model{ID: e.spec.Model, Capabilities: ai.ModelCapabilities{ContextWindow: e.spec.ContextWindow}},
-			MaxTurns:       e.spec.MaxTurns - r.summary.TurnCount,
-			ToolExecution:  pi.ToolModeSequential,
-			PrepareRequest: r.prepare,
-			FinishTurn:     r.finishTurn,
+		r.agent, err = pi.NewAgent(pi.AgentOptions{
+			InitialState:     &pi.AgentInitialState{Messages: reviewInputs(state.Messages)},
+			Model:            &ai.Model{ID: e.spec.Model, Capabilities: ai.ModelCapabilities{ContextWindow: e.spec.ContextWindow}},
+			Tools:            tools,
+			MaxTurns:         e.spec.MaxTurns - r.summary.TurnCount,
+			ToolExecution:    pi.ToolModeSequential,
+			PrepareRequest:   r.prepare,
+			FinishTurn:       r.finishTurn,
+			StreamFn:         r.stream,
+			AfterEvent:       r.onPiEvent,
+			OnMessagePersist: r.persist,
+		})
+		if err == nil {
+			// An empty prompt still starts the wrap-up run. The retained Lane
+			// history is already committed and must not emit input events again.
+			err = r.agent.PromptMessages(ctx, reviewInputs(prompts))
+			state.Messages = r.history()
+			if r.streamErr != nil {
+				err = r.streamErr
+			} else if err == nil && r.agent.ErrorMessage() != "" {
+				err = errors.New(r.agent.ErrorMessage())
+			}
 		}
-		// The host owns the provider-specific history (including opaque reasoning
-		// signatures). PiG owns turn scheduling, argument validation and tool calls.
-		_, err = pi.RunAgentLoop(ctx, inputs, pi.AgentContext{Tools: tools}, config, r.onPiEvent, r.stream)
 		switch {
 		case ctx.Err() != nil:
 			stop, err = chat.EndReasonAborted, ctx.Err()
@@ -89,16 +109,17 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 		}
 		r.emit(chat.Event{Type: chat.EventError, Err: err})
 	}
-	r.state.Artifacts = r.materials.ListArtifacts()
+	state.Artifacts = r.materials.ListArtifacts()
+	state.TotalUsage = r.usage
 	r.summary.EndReason = stop
-	r.state.Progress = chat.RunProgress{
+	state.Progress = chat.RunProgress{
 		EndReason:        stop,
 		CompletedTurns:   r.summary.TurnCount,
 		ToolCalls:        r.summary.ToolCalls,
 		ToolErrors:       r.summary.ToolErrors,
 		LengthRecoveries: r.summary.LengthRecoveries,
 	}
-	end := chat.Event{Type: chat.EventAgentEnd, State: &r.state, Summary: &r.summary, Timestamp: time.Now()}
+	end := chat.Event{Type: chat.EventAgentEnd, State: &state, Summary: &r.summary, Timestamp: time.Now()}
 	r.emit(end)
 	e.summary = &r.summary
 	e.runErr = err
@@ -125,14 +146,55 @@ func (r *piRun) emit(ev chat.Event) {
 	}
 }
 
-func (r *piRun) commit(messages ...chat.AgentMessage) {
+func (r *piRun) observeMessages(messages ...chat.AgentMessage) {
 	if len(messages) == 0 {
 		return
 	}
-	r.state.Messages = append(r.state.Messages, messages...)
 	r.materials.Observe(messages)
 	for _, m := range messages {
 		r.emit(chat.Event{Type: chat.EventMessageEnd, Message: m})
+	}
+}
+
+// PiG owns the ordered conversation. A completed assistant message identifies
+// its typed response and receipts, including signatures PiG cannot represent.
+// Failed synthetic assistant messages have no accepted batch.
+func (r *piRun) history() []chat.AgentMessage {
+	messages := r.agent.Messages()
+	history := make([]chat.AgentMessage, 0, len(messages))
+	for _, m := range messages {
+		if m.Assistant != nil {
+			history = append(history, r.accepted[m.Assistant]...)
+		} else if input, ok := m.Custom["messages"].([]chat.AgentMessage); ok {
+			history = append(history, input...)
+		}
+	}
+	return history
+}
+
+func reviewInputs(messages []chat.AgentMessage) []pi.AgentMessage {
+	if len(messages) == 0 {
+		return nil
+	}
+	return []pi.AgentMessage{reviewInput(messages...)}
+}
+
+// PiG admits prompts and steering through the same message_end lifecycle.
+// Custom inputs retain CCR's typed diff and file material until projection.
+func reviewInput(messages ...chat.AgentMessage) pi.AgentMessage {
+	return pi.AgentMessage{Custom: map[string]any{"role": "reviewInput", "messages": messages}}
+}
+
+func (r *piRun) persist(message pi.AgentMessage) error {
+	if messages, ok := message.Custom["messages"].([]chat.AgentMessage); ok {
+		r.observeMessages(messages...)
+	}
+	return nil
+}
+
+func (r *piRun) steer(text string) {
+	if text != "" {
+		r.agent.Steer(reviewInput(chat.UserMsg(text)))
 	}
 }
 
@@ -140,28 +202,34 @@ func (r *piRun) prepare(ctx context.Context, req pi.PrepareRequestContext) (*pi.
 	turn := r.summary.TurnCount + 1
 	r.call = chat.Execution{Kind: chat.ExecutionKindModel, ID: fmt.Sprintf("model-%d", turn), TurnIndex: turn, Attempt: 1}
 
-	if r.pending != "" {
-		r.commit(chat.UserMsg(r.pending))
-		r.pending = ""
-	}
-	extra, err := r.beforeTurn(ctx, chat.BeforeTurnContext{TurnIndex: turn, Context: chat.AgentContext{Messages: r.state.Messages}})
+	extra, err := r.beforeTurn(ctx, chat.BeforeTurnContext{TurnIndex: turn, Context: chat.AgentContext{Messages: r.history()}})
 	if err != nil {
 		return nil, err
 	}
-	r.commit(extra...)
+	if len(extra) > 0 {
+		r.agent.SetMessages(append(r.agent.Messages(), reviewInput(extra...)))
+		r.observeMessages(extra...)
+	}
 	// Keep PiG's tool declarations across turns. FinishTurn already committed
 	// the raw replies, and StreamFn projects those through CCR's input budget.
-	var declarations []pi.AgentMessage
-	for _, message := range req.Context.Messages {
-		if message.System != nil {
-			declarations = append(declarations, message)
-		}
-	}
-	req.Context.Messages = declarations
+	req.Context.Messages = toolDeclarations(req.Context.Messages)
 	return &pi.AgentRequestUpdate{Context: &req.Context}, nil
 }
 
-func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.TranscriptContext, _ ai.StreamOptions) (*ai.AssistantMessageEventStream, error) {
+func toolDeclarations(messages []pi.AgentMessage) []pi.AgentMessage {
+	var declarations []pi.AgentMessage
+	for _, m := range messages {
+		if m.System != nil {
+			declarations = append(declarations, m)
+		}
+	}
+	return declarations
+}
+
+func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.TranscriptContext, _ ai.StreamOptions) (_ *ai.AssistantMessageEventStream, err error) {
+	// Agent turns a failed stream setup into a synthetic assistant response.
+	// Preserve Go error identity for budget, cancellation and wrap-up decisions.
+	defer func() { r.streamErr = err }()
 	// The executable loadout is fixed for this Run. Take declarations from PiG
 	// so that the router and compactor see the same schemas PiG validates.
 	if r.specs == nil {
@@ -174,7 +242,7 @@ func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.Transcrip
 		return nil, err
 	}
 	r.response = result.Message
-	r.state.TotalUsage.Add(r.response.Usage)
+	r.usage.Add(r.response.Usage)
 	switch r.response.StopReason {
 	case chat.StopReasonError, chat.StopReasonAborted, chat.StopReasonSafety:
 		return nil, fmt.Errorf("model stopped without completing the turn: %s", r.response.StopReason)
@@ -206,6 +274,9 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
+	if r.streamErr != nil || turn.Message.StopReason == ai.StopReasonError || turn.Message.StopReason == ai.StopReasonAborted {
+		return nil, nil
+	}
 	calls := r.response.ToolCalls()
 	if len(calls) != len(turn.ToolResults) {
 		return nil, fmt.Errorf("PiG returned %d results for %d calls", len(turn.ToolResults), len(calls))
@@ -216,7 +287,7 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 		}
 	}
 	r.summary.TurnCount++
-	r.commit(r.response)
+	batch := []chat.AgentMessage{r.response}
 	trigger := chat.StopTriggerEndTurn
 
 	for i, reply := range turn.ToolResults {
@@ -229,8 +300,10 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 		if reply.IsError {
 			r.summary.ToolErrors++
 		}
-		r.commit(decodeToolMessage(calls[i], result))
+		batch = append(batch, decodeToolMessage(calls[i], result))
 	}
+	r.accepted[turn.Message] = batch
+	r.observeMessages(batch...)
 	ev := chat.Event{Type: chat.EventModelResponse, Execution: &r.call, Message: r.response}
 	action := pi.AgentTurnEnd
 	switch {
@@ -243,7 +316,7 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 		ev.LengthRecovery = &chat.LengthRecoveryInfo{Count: r.summary.LengthRecoveries, Limit: limit, WillRecover: willRecover}
 		if willRecover {
 			r.summary.LengthRecoveries++
-			r.pending = "The previous response was cut off. Continue from where you stopped."
+			r.steer("The previous response was cut off. Continue from where you stopped.")
 			action = pi.AgentTurnContinue
 		}
 	case len(turn.ToolResults) > 0 && trigger != chat.StopTriggerAfterTool:
@@ -251,7 +324,7 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 	default:
 		decision := r.stopGuard(ctx, chat.StopInfo{Trigger: trigger})
 		if !decision.Allow {
-			r.pending = decision.InjectMessage
+			r.steer(decision.InjectMessage)
 			action = pi.AgentTurnContinue
 		}
 	}

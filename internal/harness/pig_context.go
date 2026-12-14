@@ -15,9 +15,6 @@ func (r *piRun) project(ctx context.Context, history []chat.AgentMessage, artifa
 	if err != nil {
 		return chat.LLMRequest{}, err
 	}
-	if id, ok := chat.ExecutionFromContext(ctx); ok && id.Kind == chat.ExecutionKindModel && id.ParentID == "" {
-		r.emit(chat.Event{Type: chat.EventContextProjected, Execution: &id, ContextItems: chat.CollectContextItems(view)})
-	}
 	return chat.LLMRequest{
 		Messages: chat.RepairMessageSequence(chat.ToMessages(view)),
 		Tools:    r.specs,
@@ -33,9 +30,10 @@ func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperatio
 	if op == chat.ContextRecoverOverflow {
 		reason = chat.CompactReasonOverflow
 	}
-	input := chat.CompactInput{Messages: r.state.Messages, Artifacts: artifacts, ModelExecutor: r.executor, RequestTokens: &tokens,
-		BuildRequest: func(ctx context.Context, prefix []chat.AgentMessage) (chat.LLMRequest, error) {
-			return r.project(ctx, prefix, artifacts)
+	input := chat.CompactInput{Messages: r.history(), Artifacts: artifacts, ModelExecutor: r.executor, RequestTokens: &tokens,
+		ProjectPrefix: func(ctx context.Context, prefix []chat.AgentMessage) ([]chat.Message, error) {
+			req, err := r.project(ctx, prefix, artifacts)
+			return req.Messages, err
 		},
 	}
 	r.emit(chat.Event{Type: chat.EventContextPrepareStart, Execution: &id, ContextOperation: op})
@@ -47,9 +45,12 @@ func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperatio
 	if err != nil || !result.Changed {
 		return false, err
 	}
-	r.state.Messages = result.Messages
+	// Keep the active tool declarations while replacing the accepted history.
+	next := toolDeclarations(r.agent.Messages())
+	r.agent.SetMessages(append(next, reviewInputs(result.Messages)...))
+	clear(r.accepted)
 	r.materials = artifacts
-	r.contextManager.Sync(r.state.Messages)
+	r.contextManager.Sync(result.Messages)
 	result.Compaction.Committed = true
 	r.emit(chat.Event{Type: chat.EventContextCompacted, Execution: &id, Compaction: result.Compaction})
 	return true, nil
@@ -68,7 +69,7 @@ func (r *piRun) request(ctx context.Context) (chat.ModelResult, error) {
 		projectionID := coord.WithAttempt(projection)
 		callCtx := chat.ContextWithExecution(ctx, coord)
 		r.emit(chat.Event{Type: chat.EventContextPrepareStart, Execution: &projectionID, ContextOperation: chat.ContextProject})
-		req, err := r.project(callCtx, r.state.Messages, r.materials)
+		req, err := r.project(callCtx, r.history(), r.materials)
 		r.emit(chat.Event{Type: chat.EventContextPrepareEnd, Execution: &projectionID, ContextOperation: chat.ContextProject, Err: err})
 		if err != nil {
 			return zero, err
