@@ -8,6 +8,7 @@ import (
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/recording"
 	"github.com/qiankunli/case-code-review/internal/runner/finding"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
@@ -318,11 +319,11 @@ func TestRunner_Warnings_RoundTrip(t *testing.T) {
 // both Harness turns and scan's single-shot plan/dedup/summary calls.
 func TestTokenCountersDelegateToExecutor(t *testing.T) {
 	a := newRunnerForTest(t, makeTemplateWithFullScan())
-	if a.TotalInputTokens() != a.executor.TotalInputTokens() ||
-		a.TotalOutputTokens() != a.executor.TotalOutputTokens() ||
-		a.TotalCacheReadTokens() != a.executor.TotalCacheReadTokens() ||
-		a.TotalCacheWriteTokens() != a.executor.TotalCacheWriteTokens() {
-		t.Fatal("scan.Runner token getters must mirror executor")
+	a.executor.RecordUsage(&chat.Usage{Input: 2, CacheRead: 3, CacheWrite: 4, Output: 1})
+	if a.TotalInputTokens() != 9 || a.TotalOutputTokens() != 1 || a.TotalTokensUsed() != 10 ||
+		a.TotalCacheReadTokens() != 3 || a.TotalCacheWriteTokens() != 4 {
+		t.Fatalf("scan prompt=%d output=%d total=%d read=%d write=%d", a.TotalInputTokens(),
+			a.TotalOutputTokens(), a.TotalTokensUsed(), a.TotalCacheReadTokens(), a.TotalCacheWriteTokens())
 	}
 }
 

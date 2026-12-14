@@ -67,6 +67,9 @@ type ContentBlock struct {
 	ToolName      string         `json:"tool_name,omitempty"`
 }
 
+// Usage keeps PiG's disjoint input counters. Reasoning is part of Output.
+// +spec=Cache reads and writes contribute exactly once to prompt size, regardless of provider or cache hit rate.
+// +link=component://docs/harness.md
 type Usage struct {
 	Provider    string `json:"provider,omitempty"`
 	Model       string `json:"model,omitempty"`
@@ -76,6 +79,35 @@ type Usage struct {
 	CacheRead   int    `json:"cache_read"`
 	CacheWrite  int    `json:"cache_write"`
 	TotalTokens int    `json:"total_tokens"`
+}
+
+func (u Usage) PromptTokens() int {
+	return u.Input + u.CacheRead + u.CacheWrite
+}
+
+// Earlier v2 sessions included cache reads in input. The explicit prompt total
+// distinguishes split counters, even for a prompt served entirely from cache.
+type usageFields Usage
+type recordedUsage struct {
+	usageFields
+	PromptTokens *int `json:"prompt_tokens"`
+}
+
+func (u Usage) MarshalJSON() ([]byte, error) {
+	prompt := u.PromptTokens()
+	return json.Marshal(recordedUsage{usageFields: usageFields(u), PromptTokens: &prompt})
+}
+
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	var record recordedUsage
+	if err := json.Unmarshal(data, &record); err != nil {
+		return err
+	}
+	*u = Usage(record.usageFields)
+	if record.PromptTokens == nil {
+		u.Input -= u.CacheRead
+	}
+	return nil
 }
 
 type AgentMessage interface {

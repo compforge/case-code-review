@@ -83,7 +83,7 @@ func TestProviderWireCacheAndTools(t *testing.T) {
 						t.Fatalf("system cache=%v", system)
 					}
 					// The system breakpoint covers the preceding tool prefix.
-					if response.Message.Usage.Input+response.Message.Usage.CacheWrite != 9 || response.Message.Usage.TotalTokens != 10 {
+					if response.Message.Usage.Input != 2 || response.Message.Usage.PromptTokens() != 9 || response.Message.Usage.TotalTokens != 10 {
 						t.Fatalf("cache usage double counted: %+v", response.Message.Usage)
 					}
 					want := map[string]string{"auto": "auto", "required": "any", "none": "none", "named": "tool"}[mode]

@@ -20,6 +20,17 @@ import (
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
+func TestRecordUsageCountsCachedPromptOnce(t *testing.T) {
+	var e Executor
+	e.RecordUsage(&chat.Usage{Input: 2, CacheRead: 3, CacheWrite: 4, Output: 1})
+	e.RecordUsage(&chat.Usage{CacheRead: 9, Output: 1})
+	if e.TotalInputTokens() != 18 || e.TotalTokensUsed() != 20 ||
+		e.TotalCacheReadTokens() != 12 || e.TotalCacheWriteTokens() != 4 {
+		t.Fatalf("review prompt=%d total=%d read=%d write=%d", e.TotalInputTokens(),
+			e.TotalTokensUsed(), e.TotalCacheReadTokens(), e.TotalCacheWriteTokens())
+	}
+}
+
 func TestAttachToolResultPreservesSuccessfulRepositorySnapshots(t *testing.T) {
 	readResult := func(path string) string {
 		return tool.EncodeFileReadResults([]string{"File: " + path + " (Total lines: 1)\nIS_TRUNCATED: false\nLINE_RANGE: 1-1\n1|x"})

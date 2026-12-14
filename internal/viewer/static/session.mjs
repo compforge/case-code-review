@@ -1,4 +1,4 @@
-import { callStatistics, renderCallStatistics } from './measurements.mjs';
+import { callStatistics, promptTokens, renderCallStatistics } from './measurements.mjs';
 import { el, badge, duration, number, meta, button, link, details, field, notices } from './ui.mjs';
 
 export function renderCallBody(result) {
@@ -53,7 +53,7 @@ export function renderSession(parent, page, state, signal) {
   const label = el('label', 'Selected Execution only'); label.prepend(fragment);
   controls.append(filter, kind, sort, label); parent.append(controls);
   const scope = el('p', null, 'muted'); const rows = el('div', null, 'call-list'); parent.append(scope, rows);
-  const maxInput = Math.max(1, ...models.map(i => (i.usage?.input_tokens || 0) + (i.usage?.cache_write_input_tokens || 0)));
+  const maxInput = Math.max(1, ...models.map(i => promptTokens(i.usage) ?? 0));
   const selected = state.params.get('node');
   filter.value=state.params.get('tool') || '';
   if(focus) controls.append(button('Jump to selected Execution',()=>rows.querySelector('.focused')?.scrollIntoView({block:'center'})));
@@ -70,7 +70,7 @@ export function renderSession(parent, page, state, signal) {
   const draw = () => {
     rows.replaceChildren();
     let visible = items.filter(i => (!fragment.checked || i.execution_id === focus) && (!kind.value || kind.value === i.kind || kind.value === 'failed' && (i.status === 'failed' || i.searches?.some(q => q.status === 'error' || q.status === 'incomplete'))) && `${i.name} ${i.summary} ${i.error} ${i.id} ${i.tool_call_id}`.toLowerCase().includes(filter.value.toLowerCase()));
-    if (sort.value !== 'source') visible = [...visible].sort((a, b) => sort.value === 'duration' ? (b.duration_ms ?? -1) - (a.duration_ms ?? -1) : ((b.usage?.input_tokens ?? -1) + (b.usage?.cache_write_input_tokens || 0)) - ((a.usage?.input_tokens ?? -1) + (a.usage?.cache_write_input_tokens || 0)));
+    if (sort.value !== 'source') visible = [...visible].sort((a, b) => sort.value === 'duration' ? (b.duration_ms ?? -1) - (a.duration_ms ?? -1) : (promptTokens(b.usage) ?? -1) - (promptTokens(a.usage) ?? -1));
     scope.textContent = `${fragment.checked ? 'Execution fragment' : 'Full Session'} · showing ${visible.length} / ${items.length} events. ${sort.value === 'source' ? 'Recorded sequence; parallel calls can overlap.' : 'Sorted for inspection; this is not execution order.'}`;
     let lastExecution;
     for (const item of visible) {
@@ -85,8 +85,8 @@ export function renderSession(parent, page, state, signal) {
       if(item.model_call_id) main.append(link('Requesting model →',{view:'session',session:session.id,node:item.model_call_id,tool:null,prompt:'1'},state));
       row.append(main, el('p', item.error || item.summary || item.tool_call_id || item.id, 'call-preview'), el('small', item.kind==='operation' ? item.started_at : meta(item)));
       if (item.kind === 'model_call') {
-        row.append(el('small', `Input ${number(item.usage ? (item.usage.input_tokens ?? 0) + (item.usage.cache_write_input_tokens ?? 0) : null)} · output ${number(item.usage?.output_tokens)} · cache read ${number(item.usage?.cache_read_input_tokens)}`));
-        const bar = el('meter'); bar.min = 0; bar.max = maxInput; bar.value = (item.usage?.input_tokens || 0) + (item.usage?.cache_write_input_tokens || 0); bar.setAttribute('aria-label', 'Relative prompt tokens'); row.append(bar);
+        row.append(el('small', `Input ${number(promptTokens(item.usage))} · output ${number(item.usage?.output_tokens)} · cache read ${number(item.usage?.cache_read_input_tokens)}`));
+        const bar = el('meter'); bar.min = 0; bar.max = maxInput; bar.value = promptTokens(item.usage) ?? 0; bar.setAttribute('aria-label', 'Relative prompt tokens'); row.append(bar);
       }
       if (item.searches?.length) {
         const counts = new Map(); for (const q of item.searches) counts.set(q.status, (counts.get(q.status) || 0) + 1);

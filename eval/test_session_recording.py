@@ -153,7 +153,8 @@ class NativeSessionTests(unittest.TestCase):
                 if record["type"] == "model_exec_end" and data.get("error"):
                     data["partial_message"] = {"kind": "ccr.message.v2", "value": {
                         "role": "assistant", "content": [{"type": "text", "text": "unfinished"}],
-                        "usage": {"input": 4, "output": 9, "reasoning": 7},
+                        "usage": {"input": 1, "cache_read": 2, "cache_write": 1, "prompt_tokens": 4,
+                                  "output": 9, "reasoning": 7},
                     }}
             loop.write_text("".join(json.dumps(record) + "\n" for record in records))
             recording = Recording.read(path)
@@ -161,6 +162,8 @@ class NativeSessionTests(unittest.TestCase):
             failed = next(r for r in recording.records if r["type"] == "llm_error")
             self.assertTrue(failed["partial"])
             self.assertEqual(failed["content"], "unfinished")
+            self.assertEqual(failed["usage"]["prompt_tokens"], 4)
+            self.assertEqual(failed["usage"]["cache_read_tokens"], 2)
             costs = recording.costs()
             self.assertEqual((costs["rounds"], costs["error_calls"], costs["unknown_usage"]), (3, 1, 0))
             self.assertEqual((costs["prompt_tokens"], costs["completion_tokens"], costs["reasoning_tokens"]), (244, 29, 7))

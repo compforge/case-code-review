@@ -21,7 +21,7 @@ func TestTokenBudgetStopsAtBoundaryWithoutCountingCacheTwice(t *testing.T) {
 	notices := 0
 	client := NewBudgetModel(budgetTestClient(func(context.Context, chat.LLMRequest) (*chat.LLMResponse, error) {
 		calls++
-		return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 8 - 2, Output: 2, CacheRead: 4, CacheWrite: 2, TotalTokens: 10}}}, nil
+		return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 2, Output: 2, CacheRead: 4, CacheWrite: 2, TotalTokens: 10}}}, nil
 	}), 10, func(used, limit int64) {
 		notices++
 		if used != 10 || limit != 10 {

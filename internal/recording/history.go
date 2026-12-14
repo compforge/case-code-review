@@ -460,8 +460,7 @@ func (tr *TaskRecord) setResponse(resp *chat.LLMResponse, duration time.Duration
 
 	var promptTokens, completionTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens int
 	if resp.Message.Usage != nil {
-		// Transcript usage excludes cache writes from Input; cache reads are already included.
-		promptTokens = resp.Message.Usage.Input + resp.Message.Usage.CacheWrite
+		promptTokens = resp.Message.Usage.PromptTokens()
 		completionTokens = resp.Message.Usage.Output
 		reasoningTokens = resp.Message.Usage.Reasoning
 		cacheReadTokens = resp.Message.Usage.CacheRead

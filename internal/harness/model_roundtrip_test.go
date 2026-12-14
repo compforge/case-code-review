@@ -47,7 +47,7 @@ func TestOpenAIReasoningSurvivesTransportRoundTrip(t *testing.T) {
 	if first.Message.TextContent() != "visible answer" || first.Message.ThinkingContent() != "retained reasoning" {
 		t.Fatalf("response lost text/reasoning separation: %+v", first.Message.Content)
 	}
-	if first.Message.Usage.CacheRead != 12 {
+	if u := first.Message.Usage; u.Input != 8 || u.CacheRead != 12 || u.PromptTokens() != 20 {
 		t.Fatalf("cache usage = %+v", first.Message.Usage)
 	}
 	_, err = executor.Call(t.Context(), model, chat.ModelExecution{Request: chat.LLMRequest{Messages: []chat.Message{

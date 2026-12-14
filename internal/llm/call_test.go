@@ -24,7 +24,7 @@ func TestCallRetainsCanceledResponse(t *testing.T) {
 // +case:id=routed_attempt_budget,desc=`a failed attempt reports usage before a successful fallback`,expect=`all reported usage is charged once without charging the final response twice`
 func TestBudgetChargesEachReportedAttemptOnce(t *testing.T) {
 	client := NewBudgetModel(budgetTestClient(func(ctx context.Context, _ chat.LLMRequest) (*chat.LLMResponse, error) {
-		reportAttempt(ctx, chat.ModelAttempt{Index: 1, Usage: &chat.Usage{Input: 4, CacheRead: 2, CacheWrite: 3, Output: 1}}, errors.New("partial failure"))
+		reportAttempt(ctx, chat.ModelAttempt{Index: 1, Usage: &chat.Usage{Input: 2, CacheRead: 2, CacheWrite: 3, Output: 1}}, errors.New("partial failure"))
 		response := &chat.LLMResponse{Message: chat.Message{Usage: &chat.Usage{Input: 5, Output: 2}}}
 		reportAttempt(ctx, chat.ModelAttempt{Index: 2, Usage: response.Message.Usage}, nil)
 		return response, nil

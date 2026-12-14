@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { callStatistics, renderMeasurements } from './measurements.mjs';
+import { callStatistics, promptTokens, renderMeasurements } from './measurements.mjs';
+
+test('a fully cached prompt has a known size and missing usage stays unknown', () => {
+  assert.equal(promptTokens({input_tokens: 0, cache_read_input_tokens: 10000}), 10000);
+  assert.equal(promptTokens({input_tokens: 0}), 0);
+  assert.equal(promptTokens(null), null);
+});
 
 test('shared Lane calls count once with independent unknown duration and usage coverage', () => {
   const lane = { session: { id: 'lane' }, items: [
@@ -11,7 +17,7 @@ test('shared Lane calls count once with independent unknown duration and usage c
   ] };
   const stats = callStatistics([lane, lane]);
   assert.equal(stats.models, 2); assert.equal(stats.tools, 2);
-  assert.equal(stats.input, 105); assert.equal(stats.cacheRead, 50);
+  assert.equal(stats.input, 155); assert.equal(stats.cacheRead, 50);
   assert.equal(stats.usageKnown, 1); assert.equal(stats.modelTimeKnown, 2);
   assert.equal(stats.toolTimeKnown, 1); assert.equal(stats.modelTime, 20);
   assert.equal(stats.toolTime, 8);

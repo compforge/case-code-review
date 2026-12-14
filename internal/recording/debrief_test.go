@@ -37,7 +37,7 @@ func TestWriteDebrief(t *testing.T) {
 	ss := sh.GetOrCreateScope(sc)
 	mk := func(taskType TaskType, toolName string) {
 		rec := ss.AppendTaskRecord(taskType, nil)
-		response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 100, Output: 10, CacheRead: 40, CacheWrite: 20}}}
+		response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 60, Output: 10, CacheRead: 40, CacheWrite: 20}}}
 
 		if toolName != "" {
 			response.Message.Content = append(response.Message.Content, chat.ToolCallBlock(chat.ToolCall{Name: toolName}))
