@@ -59,6 +59,16 @@ Runner 用 Unit 的新增行数加删除行数判断是否执行。默认 [评�
 `PLAN_MODE_LINE_THRESHOLD` 为 50，低于 50 行跳过，达到 50 行即可执行。阈值为非正数时取消行数限制。
 Plan 失败时记录错误并继续 R1。`--feature plan=off` 可显式跳过，`--dry-run` 只预览输入。
 
+### Plan 和 R1 共用的评审范围
+
+`unit_paths` 列出每个目标路径一次。`unit_dependencies` 区分组内关系与跨组线索，详见
+[Unit 上下文](unit-model.md#23-为-unit-组织上下文)。Plan 直接读取合并后的 diff，R1 收到独立的 Diff 消息。
+自定义模板的 `current_file_path` 也会展开为全部目标路径，每行一个。全仓 Scan 仍按文件处理。
+
+Runner 对每个目标路径独立解析 `rule.json`，沿用已有的优先级、匹配顺序和合并设置。
+相同规则只展示一次，只适用于部分文件的规则列出对应路径，声明上的 `@rule` 继续追加。
+例如同一 Unit 的两个 Go 文件共用一份规则，另一个 TypeScript 文件仍保留自己的规则。
+
 ### 调查与提交
 
 R1 在一个 Unit 内筛查值得独立复核的线索（lead）。形成可证伪的主张后即可提交，仍待核实的部分写入 uncertainty。
@@ -96,7 +106,8 @@ submit_hypothesis(mature_claim)
 - 每次提交当前已经具备 trigger、impact、diff attribution、源码锚点和最短证据链的主张；
 - 接受后立即追加到 Unit、持久化并进入 Lane，Review 1 继续下一个 lead；
 - 单数契约减少组装批次和复制身份的负担，也更明确地推动模型“完成一个就交一个”；
-- payload 解析或领域接收失败时不接受，模型可以修正；
+- `path` 必须匹配本 Unit 的目标路径。越界时工具返回可选路径，Agent 核对锚点后可重新提交。修正前不启动重定位或复核。
+- payload 解析或领域接收失败时不接受，模型可以修正。
 - 没有剩余主张时自然结束，不需要空数组或 `task_done`。
 
 R1 的职责是提出可证伪的主张。工具调用返回成功、假设被接收与最终产生 Finding 是三个不同事件。

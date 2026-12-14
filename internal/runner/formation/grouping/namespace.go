@@ -15,25 +15,22 @@ type NamespaceMerge struct {
 
 type namespaceKey struct{ snapshot, id string }
 
-func coalesce(ctx context.Context, groups [][]string, fs map[string]Fragment, before, after *cg.Graph, limit int, fits func([]string) bool) ([][]string, int, []NamespaceMerge, error) {
-	declarations := make(map[*cg.Graph]map[string][]cg.Node)
+func coalesce(ctx context.Context, groups [][]string, fs map[string]Fragment, graphs [2]localGraph, limit int, fits func([]string) bool) ([][]string, int, []NamespaceMerge, error) {
 	scopes := map[string]map[namespaceKey]cg.NamespaceMatch{}
 	heights := map[namespaceKey]int{}
 	for id, f := range fs {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, nil, err
 		}
-		g, as, path := after, f.After, f.Path
-		if len(as) == 0 && len(f.Before) > 0 || f.Status == "deleted" {
-			g, as, path = before, f.Before, f.OldPath
+		local, path := graphs[1], f.Path
+		if len(f.After) == 0 && len(f.Before) > 0 || f.Status == "deleted" {
+			local, path = graphs[0], f.OldPath
 		}
+		g := local.source
 		if g == nil {
 			continue
 		}
-		if declarations[g] == nil {
-			declarations[g] = declarationsByFile(g.Nodes())
-		}
-		ids := fragmentNodes(f, declarations[g], g == before)
+		ids := local.nodes[id]
 		if len(ids) == 0 {
 			ids = []string{cg.DocumentID(path)}
 		}

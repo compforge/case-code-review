@@ -1,5 +1,5 @@
 <review_task>
-Investigate the changed behavior in <current_file_diff>. Use the attached file messages and knowledge before fetching more context. Submit each mature Hypothesis as soon as it is ready so independent review can begin, then continue with the next material lead. Finish naturally when no lead remains.
+Investigate the changed behavior across all paths in this Unit. Follow the supplied links to check contracts between callers and implementations. Links guide investigation and need verification against the diff. Anchor each claim in a changed line of a listed target. Use the attached file messages and knowledge before fetching more context. Submit each mature Hypothesis as soon as it is ready so independent review can begin, then continue with the next material lead. Finish naturally when no lead remains.
 </review_task>
 
 // The following is the list of other files changed in this update.
@@ -7,17 +7,23 @@ Investigate the changed behavior in <current_file_diff>. Use the attached file m
 {{change_files}}
 </other_changed_files>
 
-<current_file_path>{{current_file_path}}</current_file_path>
+<unit_paths>
+{{unit_paths}}
+</unit_paths>
 
-<current_file_diff>
+<unit_dependencies>
+{{unit_dependencies}}
+</unit_dependencies>
+
+<unit_diff>
 {{diff}}
-</current_file_diff>
+</unit_diff>
 
-// The full post-change source of the reviewed file(s) is attached after this task as
+// Available source ranges for the reviewed files are attached after this task as
 // labeled File messages. The runtime also appends an exact inventory of visible ranges.
-<current_file_source>
+<unit_source>
 {{unit_source}}
-</current_file_source>
+</unit_source>
 
 // Related caller/callee bodies are attached as labeled File messages. They are context,
 // not review targets; do not comment on them.

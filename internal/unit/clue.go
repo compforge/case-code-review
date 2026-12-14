@@ -15,7 +15,8 @@ const (
 	ClueDoc  ClueKind = "doc"  // symbol docstring, read from source (adoption-free)
 	// ClueProject carries Component facts such as a source file's semantic role,
 	// or points at a changed manifest/lockfile kept as on-demand context.
-	ClueProject ClueKind = "project"
+	ClueProject    ClueKind = "project"
+	ClueDependency ClueKind = "dependency" // bounded graph links within or across review Units
 )
 
 // Relation is how the symbol a clue came from connects to the changed unit.

@@ -13,27 +13,11 @@ import (
 
 // relations keeps binding nodes as well as resolved declarations. This is why
 // an import can travel with its users without guessing from identifier spelling.
-func relations(ctx context.Context, fs []Fragment, graphs ...*cg.Graph) ([]Relation, error) {
+func relations(ctx context.Context, fs []Fragment, graphs [2]localGraph) ([]Relation, error) {
 	var out []Relation
 	seen := map[Relation]bool{}
-	for side, g := range graphs {
-		if g == nil {
-			continue
-		}
-		declarations := declarationsByFile(g.Nodes())
-		owners := map[string][]int{}
-		for i, f := range fs {
-			ref := f.AfterRef
-			if side == 0 {
-				ref = f.BeforeRef
-			}
-			if ref != "" && ref != g.Snapshot() {
-				return nil, &snapshotError{ref, g.Snapshot()}
-			}
-			for _, id := range fragmentNodes(f, declarations, side == 0) {
-				owners[id] = append(owners[id], i)
-			}
-		}
+	for side, local := range graphs {
+		g, owners := local.source, local.owners
 		if len(owners) < 2 {
 			continue
 		}
@@ -56,7 +40,7 @@ func relations(ctx context.Context, fs []Fragment, graphs ...*cg.Graph) ([]Relat
 					if t.Location != nil {
 						c.TargetPath = t.Location.Path
 					}
-					e := Relation{Before: side == 0, FromFragment: fs[i].ID, ToFragment: fs[j].ID, Link: c}
+					e := Relation{SourceName: s.QualifiedName, TargetName: t.QualifiedName, Before: side == 0, FromFragment: fs[i].ID, ToFragment: fs[j].ID, Link: c}
 					if !seen[e] {
 						seen[e] = true
 						out = append(out, e)

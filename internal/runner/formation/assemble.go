@@ -2,6 +2,7 @@ package formation
 
 import (
 	"context"
+	"slices"
 	"sort"
 
 	cg "github.com/compforge/codegraph"
@@ -22,13 +23,6 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 		ctx = context.Background()
 	}
 	ctx, finish := recording.Begin(ctx, "unit.grouping")
-	var before, after *cg.Graph
-	if config.Before != nil {
-		before = config.Before.Repository().Graph
-	}
-	if config.Analyzer != nil {
-		after = config.Analyzer.Repository().Graph
-	}
 	changes := config.Changes
 	if changes == nil {
 		changes = config.Diff.Changes
@@ -48,12 +42,26 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 	if config.MaxUnits > 0 {
 		maxUnits = min(maxUnits, config.MaxUnits)
 	}
-	result, err := grouping.Form(ctx, grouping.Input{
-		Changes: selected, Before: before, After: after,
-		Options: grouping.Options{
-			FileOnly: !config.CallChain, MaxUnits: maxUnits, MaxFiles: maxGroupFiles,
-			MaxChangedLines: 300, MaxDiffSize: tokenLimit, DiffSize: llm.CountTokens,
-		},
+	// Keep the exact selection, including separate delete/add records at one path.
+	diff := config.Diff
+	diff.Changes = selected
+	split, err := repokit.SplitDiff(ctx, diff)
+	if err != nil {
+		finish(err)
+		return nil, err
+	}
+	var before, after *cg.Graph
+	if config.CallChain && len(split.Fragments) > 0 {
+		if config.Before != nil && slices.ContainsFunc(selected, func(c repokit.Change) bool { return !c.IsNew }) {
+			before = config.Before.Repository().Graph
+		}
+		if config.Analyzer != nil && slices.ContainsFunc(selected, func(c repokit.Change) bool { return !c.IsDeleted }) {
+			after = config.Analyzer.Repository().Graph
+		}
+	}
+	result, err := grouping.Group(ctx, split.Fragments, before, after, grouping.Options{
+		FileOnly: !config.CallChain, MaxUnits: maxUnits, MaxFiles: maxGroupFiles,
+		MaxChangedLines: 300, MaxDiffSize: tokenLimit, DiffSize: llm.CountTokens,
 	})
 	if err != nil {
 		finish(err)
@@ -69,6 +77,9 @@ func formReviewUnits(config Config, tokenLimit int) ([]unit.Unit, error) {
 		byID[unit.FragmentID(f)] = f
 	}
 	report := GroupingReport{InitialUnits: len(paths), MaxUnits: maxUnits, Diagnostics: result.Diagnostics}
+	for _, diag := range split.Diagnostics {
+		report.Diagnostics = append(report.Diagnostics, grouping.Diagnostic(diag))
+	}
 	for _, s := range result.Steps {
 		step := GroupingStep{Strategy: s.Strategy, InputUnits: s.InputUnits, OutputUnits: s.OutputUnits, BudgetBlocked: s.BudgetBlocked}
 		if s.Strategy == "namespace" {

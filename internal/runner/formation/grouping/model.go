@@ -2,7 +2,6 @@
 package grouping
 
 import (
-	"context"
 	"sort"
 
 	cg "github.com/compforge/codegraph"
@@ -11,7 +10,6 @@ import (
 )
 
 type Fragment = repokit.Fragment
-type Change = repokit.Change
 type Relation = unit.GroupingEvidence
 
 // Unit is a set of references to Fragments, with reasons for grouping and cuts.
@@ -65,30 +63,6 @@ type Result struct {
 	Diagnostics []Diagnostic     `json:"diagnostics"`
 
 	LimitExceeded bool `json:"limit_exceeded"`
-}
-
-// Input reuses caller-owned immutable graphs. Each graph and source side must
-// describe the same captured version; a missing graph retains file-level edits.
-type Input struct {
-	Changes       []Change
-	Before, After *cg.Graph
-	Options       Options
-}
-
-// Form splits changes and then groups their unique Fragments.
-func Form(ctx context.Context, in Input) (Result, error) {
-	var fs []Fragment
-	for _, ch := range in.Changes {
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		f, err := repokit.SplitChange(ctx, ch)
-		if err != nil {
-			return Result{}, err
-		}
-		fs = append(fs, f...)
-	}
-	return Group(ctx, fs, in.Before, in.After, in.Options)
 }
 
 func locationSpan(l cg.Location) repokit.SourceSpan {

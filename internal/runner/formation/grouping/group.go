@@ -47,9 +47,6 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 		}
 		byID[f.ID] = f
 		byFile[f.Path] = append(byFile[f.Path], f.ID)
-		for _, gap := range f.Gaps {
-			result.Diagnostics = append(result.Diagnostics, Diagnostic{Code: "source_gap", Path: f.Path, Message: gap})
-		}
 	}
 	sort.Slice(fs, func(i, j int) bool { return fs[i].ID < fs[j].ID })
 	for _, g := range []*cg.Graph{before, after} {
@@ -60,8 +57,14 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 		}
 	}
 	var err error
+	var localGraphs [2]localGraph
 	if !opts.FileOnly {
-		edges, queryErr := relations(ctx, fs, before, after)
+		var queryErr error
+		localGraphs, queryErr = buildLocalGraphs(ctx, fs, before, after)
+		var edges []Relation
+		if queryErr == nil {
+			edges, queryErr = relations(ctx, fs, localGraphs)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return Result{}, ctx.Err()
@@ -168,7 +171,7 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 	}
 	if !opts.FileOnly && opts.MaxUnits > 0 && len(groups) > opts.MaxUnits {
 		initial = len(groups)
-		groups, blocked, result.Merges, err = coalesce(ctx, groups, byID, before, after, opts.MaxUnits, fits)
+		groups, blocked, result.Merges, err = coalesce(ctx, groups, byID, localGraphs, opts.MaxUnits, fits)
 		if err != nil {
 			return Result{}, err
 		}

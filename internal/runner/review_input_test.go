@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -8,10 +9,12 @@ import (
 
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
+	"github.com/qiankunli/case-code-review/internal/config/rules"
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	"github.com/qiankunli/case-code-review/internal/recording"
 	"github.com/qiankunli/case-code-review/internal/runner/prcomment"
 	"github.com/qiankunli/case-code-review/internal/runner/unitreview"
 	"github.com/qiankunli/case-code-review/internal/unit"
@@ -116,5 +119,61 @@ func TestDryRunUsesExecutionInputAndProjection(t *testing.T) {
 	}
 	if !foundDiff || len(preview[0].Artifacts) == 0 || preview[0].EstimatedMessageTokens == 0 {
 		t.Fatal("missing prepared materials")
+	}
+}
+
+// +case=Plan and R1 share all targets, path-specific checklists and bounded links. Evidence paths never acquire target rules.
+// +link=component://docs/review-pipeline.md
+func TestUnitPlanAndReviewShareTargetsAndRules(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	repo := t.TempDir()
+	history := recording.New(repo, "main", "test", recording.SessionOptions{})
+	defer history.Finalize()
+	tmpl, err := template.LoadDefault()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan string
+	client := timedReviewClient(func(_ context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
+		plan = req.Messages[1].TextContent()
+		return reviewText("verify {{unit_paths}} literally"), nil
+	})
+	a := New(Args{RepoDir: repo, Session: history, Template: *tmpl, ChatModel: client, SystemRule: &rules.SystemRule{
+		PathRules: []rules.PathRule{{Pattern: "*.go", Rule: "verify locks"}, {Pattern: "*.ts", Rule: "verify wire type"}, {Pattern: "*.py", Rule: "not a target"}},
+	}})
+	u := unit.Unit{ID: "cross-file", Fragments: []unit.Fragment{
+		{Path: "a.go"}, {Path: "b.ts"}, {Path: "c.go"}, {Path: "b.ts"},
+	}, Clues: []unit.Clue{
+		{Kind: unit.ClueDependency, Relation: unit.RelSelf, Text: "a.go::Start -> c.go::Save"},
+		{Kind: unit.ClueDependency, Relation: unit.RelUsed, Text: "a.go::Start -> other.py"},
+		{Kind: unit.ClueRule, Relation: unit.RelSelf, Text: "preserve the key"},
+	}}
+	input := a.prepareReviewInput(t.Context(), u)
+	planResult, err := a.executePlanPhase(t.Context(), recording.Scope{ID: u.ID, Kind: "unit", Paths: u.Paths()}, u.Diff(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	main := chat.ToMessages(a.reviewMessages(u, input, planResult))[1].TextContent()
+	for _, prompt := range []string{plan, main} {
+		for _, want := range []string{"<unit_paths>\na.go\nb.ts\nc.go\n</unit_paths>", "a.go, c.go\nverify locks", "b.ts\nverify wire type", "preserve the key", "Within this Unit\na.go::Start -> c.go::Save", "Across the Unit boundary (context only)\na.go::Start -> other.py"} {
+			if strings.Count(prompt, want) != 1 {
+				t.Fatalf("expected one %q in %s", want, prompt)
+			}
+		}
+		if strings.Contains(prompt, "not a target") || strings.Count(prompt, "verify locks") != 1 {
+			t.Fatal(prompt)
+		}
+	}
+	if planResult == "" || !strings.Contains(main, planResult) {
+		t.Fatal("reinterpreted plan text as a placeholder")
+	}
+	if got := a.unitRules([]string{"a.go", "c.go"}); got != "verify locks" {
+		t.Fatal(got)
+	}
+	if got := a.unitRules([]string{"a.go", "b.txt"}); got != "Apply only to a.go\nverify locks" {
+		t.Fatal(got)
+	}
+	if got := a.unitFields(input, "").Replace("{{current_file_path}}"); got != "a.go\nb.ts\nc.go" {
+		t.Fatal(got)
 	}
 }

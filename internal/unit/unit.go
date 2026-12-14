@@ -169,6 +169,8 @@ func symbolName(symbolID string) string {
 // GroupingEvidence explains an accepted relation or a budget boundary between
 // changed fragments. It references the source publication rather than owning facts.
 type GroupingEvidence struct {
+	SourceName string `json:"source_name,omitempty"`
+	TargetName string `json:"target_name,omitempty"`
 	// Aggregate support ranks competing symbol links within one snapshot.
 	DocumentSupport  int                 `json:"document_support,omitempty"`
 	DirectorySupport int                 `json:"directory_support,omitempty"`

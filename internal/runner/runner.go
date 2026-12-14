@@ -1029,9 +1029,8 @@ func renderClues(clues []unit.Clue) (specCases, rules, seeAlso string) {
 			ruleLines = append(ruleLines, "- "+clueLabel(c)+c.Text)
 		case unit.ClueLink:
 			linkLines = append(linkLines, "- "+c.Text)
-		case unit.ClueProject:
-			// Project context has its own prompt section; it is neither a
-			// governing contract nor a review target.
+		case unit.ClueProject, unit.ClueDependency:
+			// Component facts and graph links have dedicated prompt sections.
 			continue
 		default:
 			// A new ClueKind added without a case here surfaces as context rather
@@ -1111,7 +1110,9 @@ func (a *Runner) reviewUnit(ctx context.Context, u unit.Unit, wrapUpAt time.Time
 	}()
 	ctx, span := telemetry.StartSpan(ctx, "unit.review."+u.ID)
 	defer span.End()
-	telemetry.SetAttr(span, "file.path", u.Path())
+	paths := u.Paths()
+	telemetry.SetAttr(span, "unit.id", u.ID)
+	telemetry.SetAttr(span, "unit.paths", strings.Join(paths, "\n"))
 	telemetry.SetAttr(span, "lines.changed", u.Insertions()+u.Deletions())
 	telemetry.SetAttr(span, "lines.inserted", u.Insertions())
 	telemetry.SetAttr(span, "lines.deleted", u.Deletions())
@@ -1120,11 +1121,10 @@ func (a *Runner) reviewUnit(ctx context.Context, u unit.Unit, wrapUpAt time.Time
 		return deb, ctx.Err()
 	}
 
-	newPath := u.Path()
 	// All of this Unit's tasks (plan / main / compression / relocation) record
 	// under one scope keyed by Unit.ID, so the viewer groups them together and
 	// a cross-file Unit stays whole.
-	sc := recording.Scope{ID: u.ID, Kind: "unit", Type: string(u.Scope), Paths: u.Paths()}
+	sc := recording.Scope{ID: u.ID, Kind: "unit", Type: string(u.Scope), Paths: paths}
 
 	input := a.prepareReviewInput(ctx, u)
 
@@ -1135,18 +1135,18 @@ func (a *Runner) reviewUnit(ctx context.Context, u unit.Unit, wrapUpAt time.Time
 	var planResult string
 	planOn := a.features.Enabled(feature.Plan)
 	if planOn && a.args.Template.PlanTask != nil && len(a.args.Template.PlanTask.Messages) > 0 && threshold > 0 && changeLines < int64(threshold) {
-		fmt.Fprintf(console.Out(), "[ccr] Skipping plan phase for %s (%d lines < threshold %d)\n", newPath, changeLines, threshold)
+		fmt.Fprintf(console.Out(), "[ccr] Skipping plan phase for Unit %s (%d lines < threshold %d)\n", u.ID, changeLines, threshold)
 		telemetry.Event(ctx, "plan.skipped",
-			telemetry.AnyToAttr("file.path", newPath),
+			telemetry.AnyToAttr("unit.id", u.ID),
 			telemetry.AnyToAttr("lines.changed", changeLines),
 			telemetry.AnyToAttr("threshold", threshold))
 	} else if planOn && a.args.Template.PlanTask != nil && len(a.args.Template.PlanTask.Messages) > 0 {
 		var err error
-		planResult, err = a.executePlanPhase(ctx, sc, u.Diff(), input.changeFiles, input.rules)
+		planResult, err = a.executePlanPhase(ctx, sc, u.Diff(), input)
 		if err != nil {
-			fmt.Fprintf(console.Out(), "[ccr] Plan phase failed for %s: %v (continuing without plan)\n", newPath, err)
+			fmt.Fprintf(console.Out(), "[ccr] Plan phase failed for Unit %s: %v (continuing without plan)\n", u.ID, err)
 			telemetry.Eventf(ctx, "plan.failed", err.Error(),
-				telemetry.AnyToAttr("file.path", newPath))
+				telemetry.AnyToAttr("unit.id", u.ID))
 			planResult = ""
 		}
 	}
@@ -1339,21 +1339,13 @@ func (a *Runner) extFromPath(path string) string {
 	return strings.ToLower(basename[dot:])
 }
 
-// executePlanPhase runs the plan task for a single file, sending template messages
-// with resolved placeholders and collecting the LLM response as plan guidance.
-func (a *Runner) executePlanPhase(ctx context.Context, sc recording.Scope, rawDiff, changeFiles, rule string) (string, error) {
-	newPath := sc.Path()
+// executePlanPhase plans a single investigation across all Unit targets.
+func (a *Runner) executePlanPhase(ctx context.Context, sc recording.Scope, rawDiff string, input reviewInput) (string, error) {
+	fields := a.unitFields(input, rawDiff, "{{plan_tools}}", formatToolDefs(a.args.PlanToolDefs))
 	pt := a.args.Template.PlanTask
 	messages := make([]chat.Message, 0, len(pt.Messages))
 	for _, m := range pt.Messages {
-		content := m.Content
-		content = strings.ReplaceAll(content, "{{current_system_date_time}}", a.currentDate)
-		content = strings.ReplaceAll(content, "{{current_file_path}}", newPath)
-		content = strings.ReplaceAll(content, "{{system_rule}}", rule)
-		content = strings.ReplaceAll(content, "{{change_files}}", changeFiles)
-		content = strings.ReplaceAll(content, "{{diff}}", rawDiff)
-		content = strings.ReplaceAll(content, "{{requirement_background}}", a.args.Background)
-		content = strings.ReplaceAll(content, "{{plan_tools}}", formatToolDefs(a.args.PlanToolDefs))
+		content := fields.Replace(m.Content)
 		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 
@@ -1369,7 +1361,7 @@ func (a *Runner) executePlanPhase(ctx context.Context, sc recording.Scope, rawDi
 	if err != nil {
 		return "", fmt.Errorf("plan response: %w", err)
 	}
-	fmt.Fprintf(console.Out(), "[ccr] Plan completed for %s\n", newPath)
+	fmt.Fprintf(console.Out(), "[ccr] Plan completed for Unit %s\n", sc.ID)
 	return content, nil
 }
 
