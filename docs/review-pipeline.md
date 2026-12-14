@@ -1,5 +1,11 @@
 # 评审流程：从 Unit 到 Finding
 
+RepoKit 从 diff 提供 Change 和 Fragment。CCR 的 [Formation](unit-model.md) 用 CodeGraph 的 Symbol 关系连接改动，
+用 Document 和 Directory 依赖为同等优先级的候选排序，按容量组装 Unit 列表。
+Runner 为每个获准执行的 Unit 启动一条 `review.pipeline`，共享该 Unit 的时间预算。
+R1 和 R2 通过 PiG 运行 Agent。R1 可以提交多条假设，R2 按假设复核，R3 通过确定性规则交付零到多条 Finding。
+共享 R2 Lane 时，每个结果仍然归属原 Unit。
+
 CCR 用公检法的分工串起一次评审。公安沿改动追查具体问题，检察逐项复核证据，法院按确定性规则裁决能否交付。
 一条 Hypothesis 提交后就能进入复核，此时 R1 仍可继续调查。Unit 保存这条主张、实际读取的证据、Assessment 和裁决结果。
 

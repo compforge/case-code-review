@@ -8,37 +8,14 @@ import (
 
 // Call dispatches the exact native request captured by the caller's recorder.
 func Call(ctx context.Context, model chat.ChatModel, request chat.LLMRequest) (*chat.LLMResponse, error) {
-	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{Middlewares: []chat.ModelMiddleware{ModelRequestMiddleware}})
+	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{})
 	result, err := executor.Call(ctx, model, chat.ModelExecution{
 		Execution: chat.Execution{ID: "model-1", Kind: chat.ExecutionKindModel, Attempt: 1}, Request: request,
 	})
 	if err != nil && result.Message.Role == "" && len(result.Message.Content) == 0 && result.Message.Usage == nil {
 		return nil, err
 	}
-	return &chat.LLMResponse{Message: result.Message}, err
-}
-
-// CompletionStream adapts an aggregate-only model or test fixture to ChatModel.
-// A failed completion may still carry partial content and reported usage.
-func CompletionStream(ctx context.Context, generate func() (*chat.LLMResponse, error)) (<-chan chat.StreamEvent, error) {
-	events := make(chan chat.StreamEvent, 1)
-	go func() {
-		defer close(events)
-		response, err := generate()
-		event := chat.StreamEvent{Type: chat.StreamEventDone}
-		if response != nil {
-			event.Message = response.Message
-			event.StopReason = response.Message.StopReason
-		}
-		if err != nil {
-			event.Type = chat.StreamEventError
-			event.Err = err
-		}
-		// The single buffered terminal event must survive cancellation so the
-		// loop can distinguish deadline recovery from a broken stream.
-		events <- event
-	}()
-	return events, nil
+	return &result, err
 }
 
 type attemptObserverKey struct{}

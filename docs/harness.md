@@ -309,9 +309,13 @@ an explicit truncated response, and CCR's existing continuation/wrap-up policy
 handles it. Endpoint attempts report safe labels, timing, timeout scope and
 failover decisions; these facts do not prove production latency improvements.
 
-CCR uses `ModelExecutor.Call` for Loop, summary and auxiliary calls. Only a Loop
-call forwards live provider events into the agent. Summary and auxiliary calls
-retain their own progress and terminal results. Harness recording, output budgets and lossless tool argument
+CCR uses `ModelExecutor.Call` for Loop, summary and auxiliary calls.
+`ChatModel.Generate` takes the complete request and an optional progress callback.
+A Loop receives PiG updates synchronously through the callback. The model returns
+one response and error after reporting all attempts. The native terminal event
+stays with the live turn and is excluded from serialization. Failed calls can
+return partial content and usage together with their error.
+Harness recording, output budgets and lossless tool argument
 repair run as model middleware. `CompactInput.ModelExecutor` and staged
 artifacts pass through ContextManager and zone compaction explicitly. Summary
 progress never becomes a conversation message. The final system message gets a

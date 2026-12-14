@@ -12,20 +12,19 @@ import (
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
-	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
 )
 
 func (e *Execution) newModelExecutor(timing *executionOperations, observe func(chat.Event)) *chat.ModelExecutor {
 	return chat.NewModelExecutor(chat.ModelExecutorConfig{
-		Middlewares: []chat.ModelMiddleware{timing.model, e.modelMiddleware(), e.recordModel(), llm.ModelRequestMiddleware},
+		Middlewares: []chat.ModelMiddleware{timing.model, e.modelMiddleware(), e.recordModel()},
 		OnEvent:     observe,
 	})
 }
 
 // recordModel applies review budgets and attribution to conversation and summary calls.
 func (e *Execution) recordModel() chat.ModelMiddleware {
-	return func(ctx context.Context, call chat.ModelExecution, next chat.ModelExecuteFunc) (chat.ModelResult, error) {
+	return func(ctx context.Context, call chat.ModelExecution, next chat.ModelExecuteFunc) (chat.LLMResponse, error) {
 		conversation := call.ParentID == ""
 		taskType := e.spec.TaskType
 		if !conversation {
@@ -39,7 +38,7 @@ func (e *Execution) recordModel() chat.ModelMiddleware {
 		if errors.Is(err, chat.ErrContextBudgetExceeded) {
 			return result, err
 		}
-		response := &chat.LLMResponse{Message: result.Message}
+		response := &result
 		duration := time.Since(started)
 		if record := e.recorder.beginModel(taskType, call.Request.Messages); record != nil {
 			record.SetResult(response, err, duration)

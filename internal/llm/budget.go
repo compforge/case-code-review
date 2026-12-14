@@ -62,17 +62,17 @@ func (c *BudgetModel) Check() error {
 }
 
 // +spec=`Each routed attempt's reported usage is charged once; the final response is only a fallback when no attempt facts exist`
-func (c *BudgetModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (c *BudgetModel) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	if err := c.Check(); err != nil {
 		return nil, err
 	}
-	var attempted atomic.Bool
+	attempted := false
 	ctx = ObserveAttempts(ctx, func(_ context.Context, attempt chat.ModelAttempt, _ error) {
-		attempted.Store(true)
+		attempted = true
 		c.addUsage(attempt.Usage)
 	})
-	response, err := c.client.Generate(ctx, messages, tools, opts...)
-	if !attempted.Load() && response != nil {
+	response, err := c.client.Generate(ctx, request, progress)
+	if !attempted && response != nil {
 		c.addUsage(response.Message.Usage)
 	}
 	return response, err
@@ -87,26 +87,4 @@ func (c *BudgetModel) addUsage(usage *chat.Usage) {
 	}
 	c.used.Add(int64(tokens))
 	_ = c.Check()
-}
-
-func (c *BudgetModel) SupportsTools() bool { return c.client.SupportsTools() }
-func (c *BudgetModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	if err := c.Check(); err != nil {
-		return nil, err
-	}
-	var attempted atomic.Bool
-	ctx = ObserveAttempts(ctx, func(_ context.Context, attempt chat.ModelAttempt, _ error) {
-		attempted.Store(true)
-		c.addUsage(attempt.Usage)
-	})
-	stream, err := c.client.GenerateStream(ctx, messages, tools, opts...)
-	if err != nil {
-		return nil, err
-	}
-	return observeStream(ctx, stream, func(message chat.Message, err error, sourceEnded bool) (chat.Message, error) {
-		if sourceEnded && !attempted.Load() {
-			c.addUsage(message.Usage)
-		}
-		return message, err
-	}), nil
 }

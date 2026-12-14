@@ -16,7 +16,6 @@ const (
 	EventModelExecStart      EventType = "model_exec_start"
 	EventModelExecEnd        EventType = "model_exec_end"
 	EventModelRequest        EventType = "model_request"
-	EventModelStream         EventType = "model_stream"
 	EventModelResponse       EventType = "model_response"
 	EventMessageEnd          EventType = "message_end"
 	EventToolQueued          EventType = "tool_queued"
@@ -66,7 +65,6 @@ type LengthRecoveryInfo struct {
 }
 
 type Event struct {
-	ModelStream      *StreamEvent
 	Type             EventType
 	Timestamp        time.Time
 	TurnIndex        int

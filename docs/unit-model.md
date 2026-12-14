@@ -53,6 +53,10 @@ Project 分类完成后才进入 formation；Clue 在 Unit scope 最终确定后
 
 1. 文件内先聚合同一声明的编辑，再处理包含关系和直接依赖。import 按证据附到使用者，允许多个 Unit 共享。
 2. 跨文件按包含、调用和引用等关系合并。容量不足时保留跨 Unit 证据。
+   同类依赖先比较是否触及改动行和 Symbol 置信度。多个文件竞争容量时，再依次比较同快照、同方向的 Document 和 Directory `depends_on` 原始关系条数。
+   两层可能引用同一事实，分别排序，不相加。聚合关系只对已有 Symbol 连接排序。只有两个文件时跳过这项查询。
+   在 dry-run 和评审记录的分组证据中，`document_support`、`directory_support` 保留用于排序的非零计数。
+   聚合查询超出预算时，保留完整的 Symbol 证据并记录 `grouping_support_budget`。
 3. 继续合并同文件中的组，优先考虑源码距离近的声明。
 4. 数量仍超限时按最具体的共同 namespace 归并，保留版本和证明路径。目录相邻本身不构成语义归属。
 

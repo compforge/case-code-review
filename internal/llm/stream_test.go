@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Pi-in-Go/PiG/ai"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
@@ -41,15 +42,23 @@ func TestNativeStreamPublishesProgressBeforeCompletion(t *testing.T) {
 	defer unblock()
 	budget := NewBudgetModel(NewModel(ResolvedEndpoint{URL: server.URL, Model: "test"}), 10, nil)
 	progress := false
-	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{Middlewares: []chat.ModelMiddleware{ModelRequestMiddleware}, OnEvent: func(event chat.Event) {
-		if event.Type == chat.EventModelStream && event.ModelStream.Type == chat.StreamEventTextDelta {
-			progress = true
-			unblock()
-		}
-	}})
+	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	result, err := executor.Call(ctx, budget, chat.ModelExecution{Execution: chat.Execution{ID: "stream", Kind: chat.ExecutionKindModel, Attempt: 1}, Request: chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("test")}}})
+	result, err := executor.Call(ctx, budget, chat.ModelExecution{
+		Execution: chat.Execution{ID: "stream", Kind: chat.ExecutionKindModel, Attempt: 1},
+		Request:   chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("test")}},
+		OnProgress: func(event ai.AssistantMessageEvent) error {
+			if delta, ok := event.(ai.TextDeltaEvent); ok && delta.Delta == "ready" {
+				progress = true
+				unblock()
+			}
+			return nil
+		},
+	})
+	if _, ok := result.Terminal.(ai.DoneEvent); !ok {
+		t.Fatalf("missing native completion: %T", result.Terminal)
+	}
 	if err != nil || !progress || result.Message.TextContent() != "ready" || budget.Used() != 5 {
 		t.Fatalf("result=%+v progress=%v budget=%d err=%v", result, progress, budget.Used(), err)
 	}
@@ -57,19 +66,12 @@ func TestNativeStreamPublishesProgressBeforeCompletion(t *testing.T) {
 
 type failedStreamModel struct{ report bool }
 
-func (failedStreamModel) SupportsTools() bool { return true }
-func (failedStreamModel) Generate(context.Context, []chat.Message, []chat.ToolSpec, ...chat.CallOption) (*chat.LLMResponse, error) {
-	panic("unexpected non-streaming call")
-}
-func (m failedStreamModel) GenerateStream(ctx context.Context, _ []chat.Message, _ []chat.ToolSpec, _ ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+func (m failedStreamModel) Generate(ctx context.Context, _ chat.LLMRequest, _ chat.ModelProgress) (*chat.LLMResponse, error) {
 	usage := &chat.Usage{Input: 3, Output: 7, Reasoning: 5}
 	if m.report {
 		reportAttempt(ctx, chat.ModelAttempt{Index: 1, Usage: usage}, errors.New("failed"))
 	}
-	events := make(chan chat.StreamEvent, 1)
-	events <- chat.StreamEvent{Type: chat.StreamEventError, Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.ThinkingBlock("partial")}, Usage: usage}, Err: errors.New("failed")}
-	close(events)
-	return events, nil
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.ThinkingBlock("partial")}, Usage: usage}}, errors.New("failed")
 }
 
 func TestStreamingBudgetChargesFailedUsageOnce(t *testing.T) {
@@ -84,5 +86,41 @@ func TestStreamingBudgetChargesFailedUsageOnce(t *testing.T) {
 				t.Fatalf("budget admission=%v", err)
 			}
 		})
+	}
+}
+
+// +case:id=progress_rejected,desc=`the agent rejects a delta while the provider is still writing`,expect=`cancel the request, preserve the callback error and never fail over`
+func TestProgressFailureCancelsProvider(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	stopped := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: "+`{"model":"test","choices":[{"index":0,"delta":{"role":"assistant","content":"partial"}}]}`+"\n\n")
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+			close(stopped)
+		case <-ctx.Done():
+		}
+	}))
+	defer server.Close()
+	stop := errors.New("consumer stopped")
+	var attempts []chat.ModelAttempt
+	observed := ObserveAttempts(ctx, func(_ context.Context, attempt chat.ModelAttempt, _ error) { attempts = append(attempts, attempt) })
+	model := NewRouter([]ResolvedEndpoint{{Model: "first", URL: server.URL}, {Model: "second", URL: server.URL}}, RoutingOptions{})
+	_, err := model.Generate(observed, chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("test")}}, func(event ai.AssistantMessageEvent) error {
+		if _, ok := event.(ai.TextDeltaEvent); ok {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) || len(attempts) != 1 || !attempts[0].Published || attempts[0].WillFailover {
+		t.Fatalf("err=%v attempts=%v", err, attempts)
+	}
+	select {
+	case <-stopped:
+	case <-ctx.Done():
+		t.Fatalf("request remained open: %v", ctx.Err())
 	}
 }

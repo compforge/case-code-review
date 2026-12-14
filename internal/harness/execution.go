@@ -289,7 +289,7 @@ func (e *Execution) modelMiddleware() chat.ModelMiddleware {
 		ctx context.Context,
 		execution chat.ModelExecution,
 		next chat.ModelExecuteFunc,
-	) (chat.ModelResult, error) {
+	) (chat.LLMResponse, error) {
 		callCtx := ctx
 		if deadline := e.turns.modelDeadline(); !deadline.IsZero() {
 			// Equal deadlines belong to the caller; separate timers can fire

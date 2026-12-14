@@ -21,93 +21,75 @@ type endpoint struct {
 
 // +spec=`PiG owns provider streaming. Only CCR may retry, and only before any output reaches the caller.`
 // +link=component://docs/harness.md
-func (e *endpoint) GenerateStream(ctx context.Context, msgs []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	transcript, options, err := e.request(msgs, tools, chat.ResolveCallConfig(opts))
+func (e *endpoint) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
+	var cfg chat.CallConfig
+	if request.Config != nil {
+		cfg = *request.Config
+	}
+	transcript, options, err := e.request(request.Messages, request.Tools, cfg)
 	if err != nil {
 		return nil, err
 	}
+	// Stop the transport if the consumer rejects a live event.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	stream, err := e.provider.Stream(ai.WithFailureResponse(ctx), transcript, options)
 	if err != nil {
 		return nil, err
 	}
-	events := make(chan chat.StreamEvent, 1)
-	go func() {
-		defer close(events)
-		// PiG can repair incomplete arguments. Keep the original bytes for
-		// CCR's tool validation and recording, including truncated replies.
-		arguments := map[int]json.RawMessage{}
-		// An endpoint can start a response and fail before producing output.
-		// Hold the opening frames until a delta or successful completion
-		// commits this endpoint, so a retry cannot start the same turn twice.
-		var opening []chat.StreamEvent
-		published := false
-		for observation, event := range stream.ObservePublishedEvents(ctx) {
-			out := chat.StreamEvent{Type: chat.StreamEventType(event.EventType())}
-			switch ev := event.(type) {
-			case ai.TextDeltaEvent:
-				out.Delta = ev.Delta
-			case ai.ThinkingDeltaEvent:
-				out.Delta = ev.Delta
-			case ai.ToolCallDeltaEvent:
-				arguments[ev.ContentIndex] = append(arguments[ev.ContentIndex], ev.Delta...)
-				out = chat.StreamEvent{Type: "tool_delta", Delta: ev.Delta}
-			case ai.DoneEvent:
-				out = e.terminal(ev.Message, arguments, nil)
-			case ai.ErrorEvent:
-				out = e.terminal(ev.Error, arguments, streamFailure(ctx, ev.Error))
-			default:
-				if !published {
-					out.Native = event
-					opening = append(opening, out)
-					continue
+
+	// PiG can repair incomplete arguments. Keep the original bytes so a
+	// recovered object cannot authorize execution of a truncated call.
+	arguments := map[int]json.RawMessage{}
+	// Hold opening frames until a delta or successful completion commits
+	// the endpoint. A rejected attempt must not start a second assistant.
+	var opening []ai.AssistantMessageEvent
+	started := false
+	for _, event := range stream.ObservePublishedEvents(ctx) {
+		switch ev := event.(type) {
+		case ai.ErrorEvent:
+			return e.terminal(ev.Error, arguments, event, streamFailure(ctx, ev.Error))
+		case ai.ToolCallDeltaEvent:
+			arguments[ev.ContentIndex] = append(arguments[ev.ContentIndex], ev.Delta...)
+		case ai.TextDeltaEvent, ai.ThinkingDeltaEvent, ai.DoneEvent:
+		default:
+			if !started {
+				if progress != nil {
+					opening = append(opening, event)
 				}
-			}
-			out.Native = event
-			if !published && out.Err == nil {
-				for _, frame := range opening {
-					if !sendFrame(ctx, observation, events, frame) {
-						return
-					}
-				}
-				opening = nil
-				published = true
-			}
-			if !sendFrame(ctx, observation, events, out) {
-				return
+				continue
 			}
 		}
-	}()
-	return events, nil
-}
-
-// A full CCR channel must not hold the PiG continuation queue while
-// the agent is waiting for its next tick on the same queue.
-func sendFrame(ctx context.Context, observation *ai.StreamObservation, events chan<- chat.StreamEvent, frame chat.StreamEvent) bool {
-	select {
-	case events <- frame:
-		return true
-	default:
+		if !started {
+			for _, frame := range opening {
+				if err := progress(frame); err != nil {
+					return nil, err
+				}
+			}
+			opening = nil
+			started = true
+		}
+		if done, ok := event.(ai.DoneEvent); ok {
+			return e.terminal(done.Message, arguments, event, nil)
+		}
+		if progress != nil {
+			if err := progress(event); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return observation.Await(func() error {
-		select {
-		case events <- frame:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}) == nil
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return nil, fmt.Errorf("model stream ended without a terminal event")
 }
 
-func (e *endpoint) terminal(response *ai.AssistantMessage, arguments map[int]json.RawMessage, err error) chat.StreamEvent {
-	m, conversionErr := e.providerMessage(response, arguments)
+func (e *endpoint) terminal(message *ai.AssistantMessage, arguments map[int]json.RawMessage, event ai.AssistantMessageEvent, err error) (*chat.LLMResponse, error) {
+	m, conversionErr := e.providerMessage(message, arguments)
 	if err == nil {
 		err = conversionErr
 	}
-	event := chat.StreamEvent{Type: chat.StreamEventDone, Message: m, StopReason: m.StopReason, Err: err}
-	if err != nil {
-		event.Type = chat.StreamEventError
-	}
-	return event
+	return &chat.LLMResponse{Message: m, Terminal: event}, err
 }
 
 // Retain only routing facts. Provider response headers can contain secrets.

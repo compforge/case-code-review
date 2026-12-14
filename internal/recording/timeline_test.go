@@ -11,13 +11,12 @@ import (
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
-	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/telemetry"
 )
 
 type waitingTimelineClient struct{ ready chan struct{} }
 
-func (c waitingTimelineClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (c waitingTimelineClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	ref, _ := operation.FromContext(ctx)
 	ctx, phase := telemetry.BeginOperation(ctx, "await_response", operation.WithParent(ref.OperationID))
 	close(c.ready)
@@ -161,9 +160,4 @@ func TestFinalSnapshotSurvivesCacheReleaseAndSessionsStayIsolated(t *testing.T) 
 		t.Fatalf("Session contexts shared parentage or cache: %+v %v", other, err)
 	}
 	finishSecond(nil)
-}
-
-func (c waitingTimelineClient) SupportsTools() bool { return true }
-func (c waitingTimelineClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

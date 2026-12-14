@@ -25,7 +25,7 @@ type fakeBudgetClient struct {
 	calls         int64 // atomic
 }
 
-func (f *fakeBudgetClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (f *fakeBudgetClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	atomic.AddInt64(&f.calls, 1)
 	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{
 			ID: "1", Name: "task_done", Args: json.RawMessage("{}")})), StopReason: chat.StopReasonToolUse, Usage: &chat.Usage{Input: int(f.perCallTokens), Output: 0, TotalTokens: int(f.perCallTokens)}}},
@@ -165,9 +165,4 @@ func TestRunningScanAndSummaryShareBudget(t *testing.T) {
 	if !found {
 		t.Fatalf("missing incomplete outcome: %+v", a.Warnings())
 	}
-}
-
-func (f *fakeBudgetClient) SupportsTools() bool { return true }
-func (f *fakeBudgetClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
 }

@@ -1308,11 +1308,7 @@ type scriptedClient struct {
 	requests  []chat.LLMRequest
 }
 
-func (c *scriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(opts)
-	request := chat.LLMRequest{Messages: messages,
-		Tools: tools, Config: &config}
-
+func (c *scriptedClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, request)
@@ -1435,9 +1431,4 @@ func readExecutionRecords(t *testing.T, review *recording.Review, kind string) [
 		}
 	}
 	return records
-}
-
-func (c *scriptedClient) SupportsTools() bool { return true }
-func (c *scriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

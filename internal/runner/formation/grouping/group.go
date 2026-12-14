@@ -72,6 +72,17 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 		case queryErr != nil:
 			return Result{}, queryErr
 		default:
+			if err := rankDependencies(ctx, edges, byID, before, after); err != nil {
+				if ctx.Err() != nil {
+					return Result{}, ctx.Err()
+				}
+				if !errors.Is(err, cg.ErrQueryBudget) && !errors.Is(err, context.DeadlineExceeded) {
+					return Result{}, err
+				}
+				// Complete symbol evidence is still valid without the tie-break.
+				result.Diagnostics = append(result.Diagnostics, Diagnostic{Code: "grouping_support_budget", Message: err.Error()})
+			}
+			orderRelations(edges, byID)
 			result.Relations = edges
 		}
 	}

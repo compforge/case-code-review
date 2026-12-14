@@ -58,8 +58,8 @@ func (r *piRun) compact(ctx context.Context, tokens int, op chat.ContextOperatio
 
 // +spec=`Wait for threshold compaction before dispatch. Only a request that still fits may proceed after a failed summary. Retry provider overflow once after reducing history only if no output was published.`
 // +link=component://docs/harness.md
-func (r *piRun) request(ctx context.Context, stream *turnStream) (chat.ModelResult, error) {
-	var zero chat.ModelResult
+func (r *piRun) request(ctx context.Context, stream *turnStream) (chat.LLMResponse, error) {
+	var zero chat.LLMResponse
 	window := r.contextManager.window
 	for projection := 1; ; projection++ {
 		if err := ctx.Err(); err != nil {
@@ -97,8 +97,7 @@ func (r *piRun) request(ctx context.Context, stream *turnStream) (chat.ModelResu
 				return zero, fmt.Errorf("%w: input=%d window=%d after compaction", chat.ErrContextBudgetExceeded, tokens, window)
 			}
 		}
-		stream.terminal = nil
-		result, err := r.executor.Call(callCtx, r.model, chat.ModelExecution{Execution: coord, Request: req, Artifacts: r.materials, OnStream: stream.forward})
+		result, err := r.executor.Call(callCtx, r.model, chat.ModelExecution{Execution: coord, Request: req, Artifacts: r.materials, OnProgress: stream.forward})
 		if err == nil || stream.published || window == 0 || !chat.IsContextOverflow(err) || coord.Attempt > 1 {
 			return result, err
 		}

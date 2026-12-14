@@ -27,16 +27,11 @@ type nativeRecordingModel struct {
 	err      error
 }
 
-func (m nativeRecordingModel) Generate(_ context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(opts)
-	if !reflect.DeepEqual(messages, m.request.Messages) || !reflect.DeepEqual(tools, m.request.Tools) || !reflect.DeepEqual(&config, m.request.Config) {
+func (m nativeRecordingModel) Generate(_ context.Context, request chat.LLMRequest, _ chat.ModelProgress) (*chat.LLMResponse, error) {
+	if !reflect.DeepEqual(request, m.request) {
 		m.t.Fatal("recording changed native call")
 	}
 	return m.response, m.err
-}
-func (m nativeRecordingModel) SupportsTools() bool { return true }
-func (m nativeRecordingModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return m.Generate(ctx, messages, tools, opts...) })
 }
 
 func readAuxiliaryEvents(t *testing.T, review *Review) []agentsession.EventData {

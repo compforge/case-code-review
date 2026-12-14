@@ -11,14 +11,13 @@ import (
 
 	"github.com/qiankunli/case-code-review/internal/config/rules"
 	"github.com/qiankunli/case-code-review/internal/config/template"
-	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
 	"github.com/qiankunli/case-code-review/internal/unit/change"
 )
 
 type budgetClient struct{ calls int }
 
-func (c *budgetClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+func (c *budgetClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	c.calls++
 	content := "No further issues."
 	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(content)}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 100}}}, nil
@@ -103,9 +102,4 @@ func TestFileAboveMergeBudgetStillReceivesReview(t *testing.T) {
 	if client.calls != 1 {
 		t.Fatalf("whole-file review was skipped by merge budget: %d calls", client.calls)
 	}
-}
-
-func (c *budgetClient) SupportsTools() bool { return true }
-func (c *budgetClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

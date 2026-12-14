@@ -7,9 +7,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/Pi-in-Go/PiG/ai"
 
 	"github.com/qiankunli/case-code-review/internal/console"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 const (
@@ -58,7 +59,7 @@ func NewRouter(eps []ResolvedEndpoint, routing RoutingOptions) chat.ChatModel {
 
 type route struct {
 	name, model string
-	client      modelStream
+	client      chat.ChatModel
 	until       atomic.Int64
 }
 type router struct {
@@ -96,90 +97,69 @@ func (r *router) order() []*route {
 
 // A published delta commits the stream to its endpoint. Never splice a second
 // model's output onto a partial answer.
-func (r *router) GenerateStream(parent context.Context, m []chat.Message, t []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	out := make(chan chat.StreamEvent, 1)
+func (r *router) Generate(parent context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
+	ctx, cancel := context.WithTimeout(parent, r.timeout)
+	defer cancel()
 	order := r.order()
-	go func() {
-		defer close(out)
-		ctx, cancel := context.WithTimeout(parent, r.timeout)
-		defer cancel()
-		for index, ep := range order {
-			started := time.Now()
-			attempt, stop := context.WithTimeout(ctx, r.attempt)
-			event, published := ep.forward(attempt, m, t, opts, out)
-			err := event.Err
-			fact := chat.ModelAttempt{Index: index + 1, Model: ep.model, Endpoint: ep.name, Duration: time.Since(started), Usage: event.Message.Usage, Published: published}
-			if err != nil {
-				fact.ErrorKind = "provider"
-				var api *providerError
-				retry := false
-				switch {
-				case parent.Err() != nil:
-					fact.TimeoutScope = "caller"
-					err = parent.Err()
-				case ctx.Err() != nil:
-					fact.TimeoutScope = "routing"
-					err = ctx.Err()
-				case attempt.Err() != nil || errors.Is(err, context.DeadlineExceeded):
-					fact.TimeoutScope = "attempt"
-					retry = true
-				case errors.As(err, &api):
-					fact.ErrorKind = api.kind
-					retry = api.retryable
-					if retry {
-						delay := api.retryAfter
-						if delay <= 0 {
-							delay = 10 * time.Second
-						}
-						ep.until.Store(time.Now().Add(delay).UnixNano())
+	for index, ep := range order {
+		started := time.Now()
+		attempt, stop := context.WithTimeout(ctx, r.attempt)
+		published := false
+		response, err := ep.client.Generate(attempt, request, func(event ai.AssistantMessageEvent) error {
+			published = true
+			if progress == nil {
+				return nil
+			}
+			return progress(event)
+		})
+		if response == nil {
+			response = &chat.LLMResponse{}
+		}
+		fact := chat.ModelAttempt{Index: index + 1, Model: ep.model, Endpoint: ep.name, Duration: time.Since(started), Usage: response.Message.Usage, Published: published}
+		if err != nil {
+			fact.ErrorKind = "provider"
+			var api *providerError
+			retry := false
+			switch {
+			case parent.Err() != nil:
+				fact.TimeoutScope = "caller"
+				err = parent.Err()
+			case ctx.Err() != nil:
+				fact.TimeoutScope = "routing"
+				err = ctx.Err()
+			case attempt.Err() != nil || errors.Is(err, context.DeadlineExceeded):
+				fact.TimeoutScope = "attempt"
+				retry = true
+			case errors.As(err, &api):
+				fact.ErrorKind = api.kind
+				retry = api.retryable
+				if retry {
+					delay := api.retryAfter
+					if delay <= 0 {
+						delay = 10 * time.Second
 					}
+					ep.until.Store(time.Now().Add(delay).UnixNano())
 				}
-				if fact.TimeoutScope != "" {
-					fact.ErrorKind = "timeout"
-				}
-				fact.WillFailover = retry && !published && index+1 < len(order) && ctx.Err() == nil
-				fmt.Fprintf(console.Err(), "[llm-router] endpoint=%s attempt=%d duration=%s error=%s timeout_scope=%s failover=%t\n", fact.Endpoint, fact.Index, fact.Duration.Round(time.Millisecond), fact.ErrorKind, fact.TimeoutScope, fact.WillFailover)
 			}
-			stop()
-			reportAttempt(parent, fact, err)
-			if fact.WillFailover {
-				continue
+			if fact.TimeoutScope != "" {
+				fact.ErrorKind = "timeout"
 			}
-			if err != nil {
-				event.Err = &routingError{Attempt: fact, cause: err}
-			}
-			if event.Message.Metadata == nil {
-				event.Message.Metadata = map[string]any{}
-			}
-			event.Message.Metadata["route_endpoint"] = ep.name
-			select {
-			case out <- event:
-			case <-parent.Done():
-			}
-			return
+			fact.WillFailover = retry && !published && index+1 < len(order) && ctx.Err() == nil
+			fmt.Fprintf(console.Err(), "[llm-router] endpoint=%s attempt=%d duration=%s error=%s timeout_scope=%s failover=%t\n", fact.Endpoint, fact.Index, fact.Duration.Round(time.Millisecond), fact.ErrorKind, fact.TimeoutScope, fact.WillFailover)
 		}
-	}()
-	return out, nil
-}
-func (ep *route) forward(ctx context.Context, m []chat.Message, t []chat.ToolSpec, opts []chat.CallOption, out chan<- chat.StreamEvent) (chat.StreamEvent, bool) {
-	stream, err := ep.client.GenerateStream(ctx, m, t, opts...)
-	published := false
-	if err == nil {
-		for ev := range stream {
-			if ev.Type == chat.StreamEventDone || ev.Type == chat.StreamEventError {
-				return ev, published
-			}
-			select {
-			case out <- ev:
-				published = true
-			case <-ctx.Done():
-				return chat.StreamEvent{Type: chat.StreamEventError, Err: ctx.Err()}, published
-			}
+		stop()
+		reportAttempt(parent, fact, err)
+		if fact.WillFailover {
+			continue
 		}
-		err = ctx.Err()
-		if err == nil {
-			err = &chat.PartialStreamError{}
+		if err != nil {
+			err = &routingError{Attempt: fact, cause: err}
 		}
+		if response.Message.Metadata == nil {
+			response.Message.Metadata = map[string]any{}
+		}
+		response.Message.Metadata["route_endpoint"] = ep.name
+		return response, err
 	}
-	return chat.StreamEvent{Type: chat.StreamEventError, Err: err}, published
+	return nil, fmt.Errorf("no endpoints configured")
 }

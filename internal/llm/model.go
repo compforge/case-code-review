@@ -14,19 +14,13 @@ import (
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
-// Both a single PiG endpoint and the router stream through the same
-// configuredModel. Aggregate callers use Call to consume that stream.
-type modelStream interface {
-	GenerateStream(context.Context, []chat.Message, []chat.ToolSpec, ...chat.CallOption) (<-chan chat.StreamEvent, error)
-}
-
 // configuredModel applies CCR's connection policy to native calls.
 // PiG serializes provider requests. CCR owns routing and call budgets.
 //
 // +spec=`Native Harness requests retain message metadata, raw provider history and all call options`
 // +link=component://docs/harness.md
 type configuredModel struct {
-	model    modelStream
+	model    chat.ChatModel
 	err      error
 	cfg      ModelConfig
 	protocol string
@@ -55,7 +49,7 @@ func newConfiguredModel(protocol string, cfg ModelConfig) *configuredModel {
 	return client
 }
 
-func (c *configuredModel) newModel() (modelStream, error) {
+func (c *configuredModel) newModel() (chat.ChatModel, error) {
 	base := strings.TrimSuffix(c.cfg.URL, "/chat/completions")
 	if c.protocol == "anthropic" {
 		base = strings.TrimSuffix(c.cfg.URL, "/v1/messages")
@@ -90,34 +84,24 @@ func (c *configuredModel) newModel() (modelStream, error) {
 	return ep, nil
 }
 
-func (c *configuredModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	return Call(ctx, c, chat.LLMRequest{Messages: messages, Tools: tools, Config: new(chat.ResolveCallConfig(opts))})
-}
-func (c *configuredModel) SupportsTools() bool { return c.model != nil }
-func (c *configuredModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+func (c *configuredModel) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
 	if c.model == nil {
 		return nil, fmt.Errorf("llm: endpoint requires a model")
 	}
-	progress, _ := ctx.Value(requestTraceKey{}).(*requestTrace)
-	if progress == nil {
-		progress = newRequestTrace()
+	trace := newRequestTrace()
+	response, err := c.model.Generate(context.WithValue(ctx, requestTraceKey{}, trace), request, progress)
+	trace.finish()
+	if progress == nil && response != nil {
+		// Auxiliary calls retain only CCR's recording projection.
+		response.Terminal = nil
 	}
-	traced := context.WithValue(ctx, requestTraceKey{}, progress)
-	stream, err := c.model.GenerateStream(traced, messages, tools, opts...)
 	if err != nil {
-		progress.finish()
-		return nil, annotateRequestError(ctx, err, progress)
+		err = annotateRequestError(ctx, err, trace)
 	}
-	return observeStream(ctx, stream, func(message chat.Message, err error, sourceEnded bool) (chat.Message, error) {
-		progress.finish()
-		if err != nil {
-			err = annotateRequestError(ctx, err, progress)
-		}
-		return message, err
-	}), nil
+	return response, err
 }
 
 type requestTraceKey struct{}

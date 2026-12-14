@@ -54,15 +54,19 @@ func BeginOperation(ctx context.Context, name string, opts ...operation.Option) 
 // Call records bodies in a local framework Session and references it from the
 // business journal. Transport phases remain model error diagnostics.
 func (tr *TaskRecord) Call(ctx context.Context, client chat.ChatModel, request chat.LLMRequest) (*chat.LLMResponse, error) {
+	return tr.call(ctx, client, request, nil)
+}
+
+func (tr *TaskRecord) call(ctx context.Context, client chat.ChatModel, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	if tr == nil {
-		return llm.Call(ctx, client, request)
+		return client.Generate(ctx, request, progress)
 	}
 	if tr.scopeSession != nil {
 		ctx = tr.scopeSession.session.Context(ctx)
 	}
 	if tr.ExecutionID != "" {
 		started := time.Now()
-		response, err := llm.Call(ctx, client, request)
+		response, err := client.Generate(ctx, request, progress)
 		tr.SetResult(response, err, time.Since(started))
 		return response, err
 	}
@@ -96,13 +100,13 @@ func (tr *TaskRecord) Call(ctx context.Context, client chat.ChatModel, request c
 	started := time.Now()
 	ref, _ := operation.FromContext(ctx)
 	ctx, stage := telemetry.BeginOperation(ctx, "llm.request", operation.WithParent(ref.OperationID), operation.WithID(tr.OperationID), operation.WithStartTime(started), operation.WithAttributes(attributes...))
-	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{Middlewares: []chat.ModelMiddleware{llm.ModelRequestMiddleware}, OnEvent: func(event chat.Event) {
+	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{OnEvent: func(event chat.Event) {
 		if run != nil {
 			reportCapture(run.Record(event))
 		}
 	}})
-	result, err := executor.Call(ctx, client, chat.ModelExecution{Execution: execution, Request: request})
-	response := &chat.LLMResponse{Message: result.Message}
+	result, err := executor.Call(ctx, client, chat.ModelExecution{Execution: execution, Request: request, OnProgress: progress})
+	response := &result
 	finished := time.Now()
 	duration := finished.Sub(started)
 	tr.SetResult(response, err, duration)
@@ -121,15 +125,6 @@ type recordingModel struct {
 	taskType TaskType
 }
 
-func (c *recordingModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(opts)
-	request := chat.LLMRequest{Messages: messages,
-		Tools: tools, Config: &config}
-
-	return c.scope.AppendTaskRecord(c.taskType, request.Messages).Call(ctx, c.client, request)
-}
-
-func (c *recordingModel) SupportsTools() bool { return c.client.SupportsTools() }
-func (c *recordingModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *recordingModel) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
+	return c.scope.AppendTaskRecord(c.taskType, request.Messages).call(ctx, c.client, request, progress)
 }

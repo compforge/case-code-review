@@ -27,11 +27,7 @@ type explorationClockClient struct {
 	deadlines []time.Time
 }
 
-func (c *explorationClockClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(opts)
-	request := chat.LLMRequest{Messages: messages,
-		Tools: tools, Config: &config}
-
+func (c *explorationClockClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	c.attempts = append(c.attempts, request)
 	deadline, _ := ctx.Deadline()
 	c.deadlines = append(c.deadlines, deadline)
@@ -39,7 +35,7 @@ func (c *explorationClockClient) Generate(ctx context.Context, messages []chat.M
 	c.delays = c.delays[1:]
 	select {
 	case <-time.After(delay):
-		return c.scriptedClient.Generate(ctx, messages, tools, opts...)
+		return c.scriptedClient.Generate(ctx, request, progress)
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -322,11 +318,11 @@ func TestExplorationMiddlewareDistinguishesRequestFailures(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 					defer cancel()
 					e := &Execution{turns: newTurnController(ExecutionSpec{WrapUpAt: time.Now().Add(10 * time.Second), WrapUpPrompt: "finish"})}
-					_, err := e.modelMiddleware()(ctx, chat.ModelExecution{Execution: chat.Execution{Kind: kind}}, func(callCtx context.Context, _ chat.ModelExecution) (chat.ModelResult, error) {
+					_, err := e.modelMiddleware()(ctx, chat.ModelExecution{Execution: chat.Execution{Kind: kind}}, func(callCtx context.Context, _ chat.ModelExecution) (chat.LLMResponse, error) {
 						if expired {
 							<-callCtx.Done()
 						}
-						return chat.ModelResult{}, context.DeadlineExceeded
+						return chat.LLMResponse{}, context.DeadlineExceeded
 					})
 					if errors.Is(err, errExplorationExpired) != expired || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 						t.Fatalf("err=%v parent=%v", err, ctx.Err())
@@ -420,12 +416,12 @@ func TestModelMiddlewareDeadline(t *testing.T) {
 			if kind == "" {
 				kind = chat.ExecutionKindModel
 			}
-			_, err := e.modelMiddleware()(ctx, chat.ModelExecution{Execution: chat.Execution{Kind: kind}}, func(callCtx context.Context, _ chat.ModelExecution) (chat.ModelResult, error) {
+			_, err := e.modelMiddleware()(ctx, chat.ModelExecution{Execution: chat.Execution{Kind: kind}}, func(callCtx context.Context, _ chat.ModelExecution) (chat.LLMResponse, error) {
 				deadline, limited := callCtx.Deadline()
 				if limited != (tc.want > 0) || limited && !deadline.Equal(began.Add(tc.want)) {
 					t.Fatalf("deadline=%s limited=%v want=%s", deadline, limited, tc.want)
 				}
-				return chat.ModelResult{}, nil
+				return chat.LLMResponse{}, nil
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -435,16 +431,4 @@ func TestModelMiddlewareDeadline(t *testing.T) {
 			}
 		})
 	}
-}
-
-func (c *explorationClockClient) SupportsTools() bool { return true }
-func (c *explorationClockClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	response, err := c.Generate(ctx, messages, tools, opts...)
-	if err != nil {
-		return nil, err
-	}
-	events := make(chan chat.StreamEvent, 1)
-	events <- chat.StreamEvent{Type: chat.StreamEventDone, Message: response.Message}
-	close(events)
-	return events, nil
 }

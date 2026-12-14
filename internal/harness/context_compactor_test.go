@@ -95,12 +95,12 @@ type overflowClient struct {
 	reviews []string
 }
 
-func (m *overflowClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+func (m *overflowClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
 	execution, _ := chat.ExecutionFromContext(ctx)
 	if execution.ParentID != "" {
-		return m.scriptedClient.GenerateStream(ctx, messages, tools, opts...)
+		return m.scriptedClient.Generate(ctx, request, progress)
 	}
-	m.reviews = append(m.reviews, requestText(chat.LLMRequest{Messages: messages}))
+	m.reviews = append(m.reviews, requestText(request))
 	return nil, errors.New("context_length_exceeded")
 }
 

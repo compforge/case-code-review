@@ -99,10 +99,10 @@ func relations(ctx context.Context, fs []Fragment, graphs ...*cg.Graph) ([]Relat
 			}
 		}
 	}
-	byID := map[string]Fragment{}
-	for _, f := range fs {
-		byID[f.ID] = f
-	}
+	return out, nil
+}
+
+func orderRelations(out []Relation, byID map[string]Fragment) {
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if x, y := relationStrength(a, byID), relationStrength(b, byID); x != y {
@@ -113,6 +113,12 @@ func relations(ctx context.Context, fs []Fragment, graphs ...*cg.Graph) ([]Relat
 		}
 		if a.Link.Confidence != b.Link.Confidence {
 			return a.Link.Confidence.AtLeast(b.Link.Confidence)
+		}
+		if a.DocumentSupport != b.DocumentSupport {
+			return a.DocumentSupport > b.DocumentSupport
+		}
+		if a.DirectorySupport != b.DirectorySupport {
+			return a.DirectorySupport > b.DirectorySupport
 		}
 		if a.FromFragment != b.FromFragment {
 			return a.FromFragment < b.FromFragment
@@ -125,7 +131,6 @@ func relations(ctx context.Context, fs []Fragment, graphs ...*cg.Graph) ([]Relat
 		}
 		return a.Link.Kind < b.Link.Kind
 	})
-	return out, nil
 }
 
 type snapshotError struct{ anchor, graph string }

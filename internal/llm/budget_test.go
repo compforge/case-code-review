@@ -12,12 +12,8 @@ import (
 
 type budgetTestClient func(context.Context, chat.LLMRequest) (*chat.LLMResponse, error)
 
-func (f budgetTestClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	config := chat.ResolveCallConfig(opts)
-	req := chat.LLMRequest{Messages: messages, Tools: tools,
-		Config: &config}
-
-	return f(ctx, req)
+func (f budgetTestClient) Generate(ctx context.Context, request chat.LLMRequest, progress chat.ModelProgress) (*chat.LLMResponse, error) {
+	return f(ctx, request)
 }
 
 func TestTokenBudgetStopsAtBoundaryWithoutCountingCacheTwice(t *testing.T) {
@@ -96,9 +92,4 @@ func TestBudgetAllowsAdmittedConcurrentRequestsButNoLaterCalls(t *testing.T) {
 	if calls.Load() != workers || client.Used() != 40 || notices.Load() != 1 {
 		t.Fatalf("calls=%d used=%d notices=%d", calls.Load(), client.Used(), notices.Load())
 	}
-}
-
-func (f budgetTestClient) SupportsTools() bool { return true }
-func (f budgetTestClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
-	return CompletionStream(ctx, func() (*chat.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
 }

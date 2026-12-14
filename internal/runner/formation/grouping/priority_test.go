@@ -120,3 +120,51 @@ func TestCountTargetCannotOverrideBudget(t *testing.T) {
 		t.Fatal(r)
 	}
 }
+
+// +case:id=three_level_capacity,desc=`two changed callees compete for one free file slot`,expect=`prefer document support then directory support without admitting unrelated declarations`
+// +link=component://docs/unit-model.md
+func TestGraphLevelsRankCompetingCalls(t *testing.T) {
+	for _, tc := range []struct{ name, extra, other, want string }{
+		{"document", "func Other(){right.Extra()}", "left.Extra();left.More()", "Right"},
+		{"directory", "", "left.Extra()", "Left"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			files := map[string]string{
+				"go.mod":     "module example.org/demo\n",
+				"entry.go":   "package demo\nimport \"example.org/demo/left\"\nimport \"example.org/demo/right\"\nfunc Entry(){left.Left();right.Right()}\n" + tc.extra + "\n",
+				"other.go":   "package demo\nimport \"example.org/demo/left\"\nfunc Unchanged(){" + tc.other + "}\n",
+				"left/a.go":  "package left\nfunc Left(){}\nfunc Extra(){}\nfunc More(){}\n",
+				"right/b.go": "package right\nfunc Right(){}\nfunc Extra(){}\nfunc Independent(){}\n",
+			}
+			var changed []Fragment
+			for _, f := range functionFragments(t, files) {
+				for _, el := range f.After {
+					switch el.Name {
+					case "Entry", "Left", "Right", "Independent":
+						changed = append(changed, f)
+					}
+				}
+			}
+			g := graph(t, "after", files)
+			for range 2 {
+				r, err := Group(t.Context(), changed, nil, g, Options{MaxFiles: 2})
+				if err != nil {
+					t.Fatal(err)
+				}
+				entry := unitForName(t, r, "Entry")
+				if len(r.Units) != 3 || len(entry.Paths) != 2 || unitForName(t, r, tc.want).ID != entry.ID || unitForName(t, r, "Independent").ID == entry.ID {
+					t.Fatalf("unexpected groups %v, relations=%+v", entry.Paths, r.Relations)
+				}
+				if len(entry.Relations) == 0 || len(entry.Boundaries) == 0 {
+					t.Fatal("missing chosen or cut edge")
+				}
+				kept, cut := entry.Relations[0], entry.Boundaries[0]
+				if tc.name == "document" && (kept.DocumentSupport <= cut.DocumentSupport || kept.DirectorySupport >= cut.DirectorySupport) ||
+					tc.name == "directory" && (kept.DocumentSupport != cut.DocumentSupport || kept.DirectorySupport <= cut.DirectorySupport) {
+					t.Fatalf("kept=%+v cut=%+v", kept, cut)
+				}
+				slices.Reverse(changed)
+			}
+		})
+	}
+}
