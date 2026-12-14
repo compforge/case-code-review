@@ -1,6 +1,7 @@
 package grouping
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"iter"
@@ -14,7 +15,7 @@ import (
 )
 
 // coarsener only joins whole groups. Constraints and stopping policy belong
-// here, while CodeGraph owns the unweighted partition of each projection.
+// here, while CodeGraph owns the weighted partition of each projection.
 type coarsener struct {
 	groups [][]string
 	fs     map[string]Fragment
@@ -30,43 +31,44 @@ func (c *coarsener) contract(ctx context.Context, links []cg.CommunityLink) erro
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		ids := make([]string, len(c.groups))
-		owner := map[string]int{}
-		for i, g := range c.groups {
-			ids[i] = unit.IDForFragments(g)
-			for _, f := range g {
-				owner[f] = i
+		positions := make(map[string]int, len(c.groups))
+		owner := make(map[string]string, len(c.fs))
+		for i, group := range c.groups {
+			id := unit.IDForFragments(group)
+			positions[id] = i
+			for _, f := range group {
+				owner[f] = id
 			}
 		}
-		var projected []cg.CommunityLink
-		var pairs [][2]int
-		seen := map[[2]int]bool{}
-		for _, e := range links {
-			a, b := owner[e.Source], owner[e.Target]
-			pair := [2]int{min(a, b), max(a, b)}
-			if a == b || seen[pair] {
-				continue
-			}
-			seen[pair] = true
-			pairs = append(pairs, pair)
-			projected = append(projected, cg.CommunityLink{Source: ids[a], Target: ids[b]})
-		}
-		if len(pairs) == 0 {
-			break
-		}
-		centers, err := communityCenters(ctx, ids, projected)
+		ids, projected, err := cg.ContractCommunities(ctx, owner, links)
 		if err != nil {
 			return err
 		}
-		// Prefer intra-community pairs. When those cannot fit, an actual
-		// dependency still outranks a shared file or directory.
+		if len(projected) == 0 {
+			break
+		}
+		centers, err := communityCenters(ctx, ids, projected, nil)
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// Contracted sums can exceed the Leiden adapter's weight range.
+			// Keep the exact links for boundary packing even without a partition.
+			c.report.Diagnostics = append(c.report.Diagnostics, Diagnostic{Code: "grouping_contracted_partition", Message: err.Error()})
+		}
+		// Stable sorting retains canonical endpoint order for equal weights.
+		slices.SortStableFunc(projected, func(a, b cg.CommunityLink) int {
+			return cmp.Compare(b.EffectiveWeight(), a.EffectiveWeight())
+		})
 		var inside, boundary [][2]int
-		for _, p := range pairs {
-			a, b := ids[p[0]], ids[p[1]]
+		for _, link := range projected {
+			a, b := link.Source, link.Target
+			i, j := positions[a], positions[b]
+			pair := [2]int{min(i, j), max(i, j)}
 			if centers[a] != "" && centers[a] == centers[b] {
-				inside = append(inside, p)
+				inside = append(inside, pair)
 			} else {
-				boundary = append(boundary, p)
+				boundary = append(boundary, pair)
 			}
 		}
 		initial := len(ids)
@@ -204,9 +206,9 @@ func (c *coarsener) aggregate(ctx context.Context, graphs [2]localGraph, directo
 		}
 		var links []cg.CommunityLink
 		for _, e := range edges {
-			links = append(links, cg.CommunityLink{Source: e.Source, Target: e.Target})
+			links = append(links, cg.CommunityLink{Source: e.Source, Target: e.Target, Confidence: e.Confidence})
 		}
-		centers, err := communityCenters(ctx, slices.Collect(maps.Keys(selected)), links)
+		centers, err := communityCenters(ctx, slices.Collect(maps.Keys(selected)), links, nil)
 		if err != nil {
 			return err
 		}
