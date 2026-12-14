@@ -2,10 +2,12 @@ package viewer
 
 import (
 	"encoding/json"
-	"github.com/compforge/agent-ledger/go/observation"
-	agentsession "github.com/compforge/agentgo/session"
-	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"strings"
+
+	"github.com/compforge/agent-ledger/go/observation"
+
+	"github.com/qiankunli/case-code-review/internal/harness/tool"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 type searchResult struct {
@@ -32,7 +34,7 @@ func searchResults(call *observation.ToolCall) []searchResult {
 	}
 	var parts []string
 	if call.Response != nil {
-		var output agentsession.ToolResultData
+		var output chat.ToolResult
 		if json.Unmarshal(call.Response.Output, &output) == nil {
 			var content string
 			if json.Unmarshal(output.Content, &content) == nil {

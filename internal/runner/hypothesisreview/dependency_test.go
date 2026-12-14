@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
@@ -47,7 +47,7 @@ func TestDependencySourceRetainsIdentityAndCannotMintRepositoryReceipt(t *testin
 	if !strings.Contains(compacted.TextContent(), source.Ref) {
 		t.Fatal("compaction lost dependency version identity")
 	}
-	request := harness.ToolRequest{Tool: tool.ReadGoDependency, Call: agentgo.ToolCall{ID: "read-1"}}
+	request := harness.ToolRequest{Tool: tool.ReadGoDependency, Call: chat.ToolCall{ID: "read-1"}}
 	if got := receiptsFor(request, string(bytes)); len(got) != 1 || got[0].Kind != "dependency" {
 		t.Fatalf("read receipts=%+v", got)
 	}

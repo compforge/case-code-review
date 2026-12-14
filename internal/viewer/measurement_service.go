@@ -13,9 +13,10 @@ import (
 	"time"
 
 	"github.com/compforge/agent-ledger/go/observation"
-	"github.com/compforge/agentgo/codec"
 	"github.com/compforge/quality-harness/sdks/go/trajectory"
+
 	"github.com/qiankunli/case-code-review/internal/console"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 // A bounded set of gates coalesces concurrent requests for the same Review without

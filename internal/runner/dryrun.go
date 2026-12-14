@@ -4,13 +4,13 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
 	"github.com/qiankunli/case-code-review/internal/harness"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/recording"
 	"github.com/qiankunli/case-code-review/internal/runner/feature"
 	"github.com/qiankunli/case-code-review/internal/runner/formation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
@@ -19,13 +19,13 @@ import (
 // structural fields (Scope/Paths/Fragments/Clues) let `--format json` be used to
 // compare how features (relation grouping, clues) change unit shape, for free.
 type UnitContext struct {
-	InputMessages          []agentgo.Message     `json:"input_messages"`
-	ProjectedMessages      []agentgo.Message     `json:"projected_messages"`
-	Artifacts              []ArtifactRef         `json:"artifacts"`
-	ContextItems           []agentgo.ContextItem `json:"context_items"`
-	EstimatedMessageTokens int                   `json:"estimated_message_tokens"`
-	CompactionRequired     bool                  `json:"compaction_required"`
-	Unexecuted             []string              `json:"unexecuted,omitempty"`
+	InputMessages          []chat.Message     `json:"input_messages"`
+	ProjectedMessages      []chat.Message     `json:"projected_messages"`
+	Artifacts              []ArtifactRef      `json:"artifacts"`
+	ContextItems           []chat.ContextItem `json:"context_items"`
+	EstimatedMessageTokens int                `json:"estimated_message_tokens"`
+	CompactionRequired     bool               `json:"compaction_required"`
+	Unexecuted             []string           `json:"unexecuted,omitempty"`
 
 	BudgetExceeded bool                    `json:"budget_exceeded,omitempty"`
 	Grouping       []unit.GroupingEvidence `json:"grouping,omitempty"`
@@ -100,7 +100,7 @@ func (a *Runner) DryRun(ctx context.Context) (*Preview, []UnitContext, string, e
 		for _, artifact := range artifacts {
 			refs = append(refs, ArtifactRef{ID: artifact.ID(), Kind: artifact.Kind()})
 		}
-		tokens := agentcontext.EstimateTotal(view)
+		tokens := memory.EstimateTotal(view)
 		var unexecuted []string
 		if a.features.Enabled(feature.Plan) && a.args.Template.PlanTask != nil {
 			unexecuted = append(unexecuted, "plan")
@@ -111,8 +111,8 @@ func (a *Runner) DryRun(ctx context.Context) (*Preview, []UnitContext, string, e
 		}
 
 		out = append(out, UnitContext{
-			InputMessages: agentgo.ToMessages(messages), ProjectedMessages: agentgo.ToMessages(view), Artifacts: refs,
-			ContextItems: agentgo.CollectContextItems(view), EstimatedMessageTokens: tokens, CompactionRequired: requiresCompaction, Unexecuted: unexecuted,
+			InputMessages: chat.ToMessages(messages), ProjectedMessages: chat.ToMessages(view), Artifacts: refs,
+			ContextItems: chat.CollectContextItems(view), EstimatedMessageTokens: tokens, CompactionRequired: requiresCompaction, Unexecuted: unexecuted,
 			ID:       u.ID,
 			Grouping: u.Grouping, Boundaries: u.Boundaries, Targets: u.Targets(), DiffTokens: u.DiffTokens, BudgetExceeded: u.BudgetExceeded,
 			Path:           u.Path(),

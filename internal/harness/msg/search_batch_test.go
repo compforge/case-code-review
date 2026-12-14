@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
@@ -125,7 +125,7 @@ func TestOversizedToolResultsAreBoundedReceipts(t *testing.T) {
 		message := FromLLM(LLMToolResult{Tool: name, ToolCallID: "large",
 			Content: "FILE_PATH: a.go\nLINE_RANGE: 1-1\nTOTAL_LINES: 1\n1|" + strings.Repeat("中", tool.MaxResultBytes)})
 		raw := message
-		message = LimitToolMessages([]agentgo.AgentMessage{message})[0]
+		message = LimitToolMessages([]chat.AgentMessage{message})[0]
 		receipt, ok := message.(*ToolView)
 		if !ok {
 			t.Fatalf("%s: clipped result promoted to %T", name, message)

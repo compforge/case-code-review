@@ -9,9 +9,10 @@ import (
 	"testing"
 
 	"github.com/compforge/agent-ledger/go/observation"
-	"github.com/compforge/agentgo"
-	agentsession "github.com/compforge/agentgo/session"
+
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -23,15 +24,15 @@ func TestContinuationReusesNativeSessionAndReferences(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	review := recording.New(t.TempDir(), "main", "model", recording.SessionOptions{})
 	defer review.Finalize()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{textResponse("first answer"), textResponse("second answer")}}
+	client := &scriptedClient{responses: []*chat.LLMResponse{textResponse("first answer"), textResponse("second answer")}}
 	session := &LoopSession{}
 	defer session.Close()
-	spec := ExecutionSpec{LoopSession: session, ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "private prompt body")}, Session: review, Scope: recording.Scope{ID: "lane-1", Kind: "lane"}, NaturalCompletion: true, MaxTurns: 1}
+	spec := ExecutionSpec{LoopSession: session, ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "private prompt body")}, Session: review, Scope: recording.Scope{ID: "lane-1", Kind: "lane"}, NaturalCompletion: true, MaxTurns: 1}
 	first, err := runExecution(context.Background(), spec)
 	if err != nil {
 		t.Fatal(err)
 	}
-	spec.Messages = []agentgo.AgentMessage{msg.Text("user", "next hypothesis")}
+	spec.Messages = []chat.AgentMessage{msg.Text("user", "next hypothesis")}
 	second, err := runExecution(context.Background(), spec)
 	if err != nil {
 		t.Fatal(err)
@@ -111,8 +112,8 @@ func TestSessionCaptureFailureDoesNotAbortExecution(t *testing.T) {
 	if err := os.WriteFile(strings.TrimSuffix(path, ".jsonl")+".sessions", []byte("blocked"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{textResponse("answer")}}
-	result, err := runExecution(context.Background(), ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, Session: review, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, NaturalCompletion: true, MaxTurns: 1})
+	client := &scriptedClient{responses: []*chat.LLMResponse{textResponse("answer")}}
+	result, err := runExecution(context.Background(), ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")}, Session: review, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, NaturalCompletion: true, MaxTurns: 1})
 	if err != nil || result.State != OutcomeCompleted || result.Turns != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -131,8 +132,8 @@ func TestSessionCodecFailureDoesNotAbortExecution(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	review := recording.New(t.TempDir(), "main", "model", recording.SessionOptions{})
 	defer review.Finalize()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}
-	result, err := runExecution(context.Background(), ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{newMaterialTestMessage("file-1", "snapshot", "source", "source body")}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, Session: review, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, MaxTurns: 1})
+	client := &scriptedClient{responses: []*chat.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}
+	result, err := runExecution(context.Background(), ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{newMaterialTestMessage("file-1", "snapshot", "source", "source body")}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, Session: review, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, MaxTurns: 1})
 	if err != nil || result.State != OutcomeCompleted || result.Turns != 1 || result.ToolCalls != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
@@ -159,13 +160,13 @@ func TestLoopSessionCheckpointRunsWithoutResidentAgent(t *testing.T) {
 	review := recording.New(t.TempDir(), "main", "model", recording.SessionOptions{})
 	defer review.Finalize()
 	session := &LoopSession{}
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
-		toolCallResponseID("done", "task_done", `{}`, &agentgo.Usage{Input: 10, Output: 2, TotalTokens: 12}),
-		toolCallResponseID("done", "task_done", `{}`, &agentgo.Usage{Input: 20, Output: 3, TotalTokens: 23}),
+	client := &scriptedClient{responses: []*chat.LLMResponse{
+		toolCallResponseID("done", "task_done", `{}`, &chat.Usage{Input: 10, Output: 2, TotalTokens: 12}),
+		toolCallResponseID("done", "task_done", `{}`, &chat.Usage{Input: 20, Output: 3, TotalTokens: 23}),
 	}}
 	spec := ExecutionSpec{LoopSession: session, Session: review, ChatModel: client,
 		Scope: recording.Scope{ID: "lane", Kind: "lane"}, MaxTurns: 1,
-		Messages: []agentgo.AgentMessage{msg.Text("user", "hyp-first"), msg.NewFile("a.go", 1, 1, 1, "1|retained source")},
+		Messages: []chat.AgentMessage{msg.Text("user", "hyp-first"), msg.NewFile("a.go", 1, 1, 1, "1|retained source")},
 		ToolDefs: []llm.ToolDef{toolDef("task_done")},
 	}
 	first, err := runExecution(t.Context(), spec)
@@ -199,7 +200,7 @@ func TestLoopSessionCheckpointRunsWithoutResidentAgent(t *testing.T) {
 	restored := &LoopSession{state: snapshot.State, local: local, path: session.path}
 	defer restored.Close()
 	spec.LoopSession = restored
-	spec.Messages = []agentgo.AgentMessage{msg.Text("user", "hyp-second")}
+	spec.Messages = []chat.AgentMessage{msg.Text("user", "hyp-second")}
 	second, err := runExecution(t.Context(), spec)
 	if err != nil || second.State != OutcomeCompleted || second.Turns != 1 || second.Usage.TotalTokens != 23 {
 		t.Fatalf("second=%+v err=%v", second, err)
@@ -238,11 +239,11 @@ func TestLengthFactsAndReasoningUsageSurviveCCRRecording(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	review := recording.New(t.TempDir(), "main", "model", recording.SessionOptions{})
 	defer review.Finalize()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{{Message: agentgo.Message{Role: agentgo.RoleAssistant, StopReason: agentgo.StopReasonLength, Content: []agentgo.ContentBlock{agentgo.ThinkingBlock("partial")}, Usage: &agentgo.Usage{Input: 4, Output: 32, Reasoning: 32, TotalTokens: 36}}}}}
+	client := &scriptedClient{responses: []*chat.LLMResponse{{Message: chat.Message{Role: chat.RoleAssistant, StopReason: chat.StopReasonLength, Content: []chat.ContentBlock{chat.ThinkingBlock("partial")}, Usage: &chat.Usage{Input: 4, Output: 32, Reasoning: 32, TotalTokens: 36}}}}}
 	session := &LoopSession{}
 	defer session.Close()
 	zero := 0
-	result, err := runExecution(t.Context(), ExecutionSpec{LoopSession: session, ChatModel: client, Messages: []agentgo.AgentMessage{agentgo.UserMsg("work")}, Session: review, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, NaturalCompletion: true, MaxLengthRecoveries: &zero, ReasoningEffort: "low"})
+	result, err := runExecution(t.Context(), ExecutionSpec{LoopSession: session, ChatModel: client, Messages: []chat.AgentMessage{chat.UserMsg("work")}, Session: review, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, NaturalCompletion: true, MaxLengthRecoveries: &zero, ReasoningEffort: "low"})
 	if err != nil || result.State != OutcomeTruncated {
 		t.Fatalf("result=%+v error=%v", result, err)
 	}
@@ -273,10 +274,10 @@ func TestLengthFactsAndReasoningUsageSurviveCCRRecording(t *testing.T) {
 		if err := json.Unmarshal(record.Data, &data); err != nil {
 			return err
 		}
-		if record.Type == string(agentgo.EventModelExecEnd) {
-			settings = data.ModelCall != nil && data.ModelCall.ThinkingLevel == agentgo.ThinkingLow
+		if record.Type == string(chat.EventModelExecEnd) {
+			settings = data.ModelCall != nil && data.ModelCall.ThinkingLevel == chat.ThinkingLow
 		}
-		if record.Type == string(agentgo.EventModelResponse) {
+		if record.Type == string(chat.EventModelResponse) {
 			recovery = data.LengthRecovery != nil && !data.LengthRecovery.WillRecover
 		}
 		return nil
@@ -291,12 +292,12 @@ func TestUnitJobsFromNativeHarnessRecords(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	review := recording.New(t.TempDir(), "main", "model", recording.SessionOptions{})
 	defer review.Finalize()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{toolCallResponse("task_done", `{}`, nil), toolCallResponse("task_done", `{}`, nil)}}
+	client := &scriptedClient{responses: []*chat.LLMResponse{toolCallResponse("task_done", `{}`, nil), toolCallResponse("task_done", `{}`, nil)}}
 	loop := &LoopSession{}
 	defer loop.Close()
 	for _, id := range []string{"u1", "u2"} {
 		ctx, finish := recording.Begin(review.Context(t.Context()), "review.pipeline", operation.Attribute{Key: "unit_id", Value: id})
-		result, err := runExecution(ctx, ExecutionSpec{LoopSession: loop, ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review "+id)}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, Session: review, Scope: recording.Scope{ID: "lane-1", Kind: "lane"}, MaxTurns: 1})
+		result, err := runExecution(ctx, ExecutionSpec{LoopSession: loop, ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review "+id)}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, Session: review, Scope: recording.Scope{ID: "lane-1", Kind: "lane"}, MaxTurns: 1})
 		if err != nil || result.State != OutcomeCompleted {
 			t.Fatalf("execution=%+v error=%v", result, err)
 		}

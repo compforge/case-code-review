@@ -1,8 +1,8 @@
 package runner
 
 import (
-	"github.com/compforge/agentgo/codec"
 	"github.com/qiankunli/case-code-review/internal/runner/hypothesisreview"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 // SessionCodecOptions exposes the message codecs owned by the Review domain.

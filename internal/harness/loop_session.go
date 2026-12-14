@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/compforge/agentgo"
-	agentsession "github.com/compforge/agentgo/session"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // LoopSession owns the committed conversation and native recording across runs.
@@ -16,7 +16,7 @@ import (
 // +link=component://docs/harness.md
 type LoopSession struct {
 	mu     sync.Mutex
-	state  agentgo.AgentState
+	state  chat.AgentState
 	local  *agentsession.Session
 	path   string
 	closed bool
@@ -40,11 +40,9 @@ func (s *LoopSession) acquire() error {
 }
 func (s *LoopSession) release() { s.mu.Unlock() }
 
-func (s *LoopSession) retain(state agentgo.AgentState) {
+func (s *LoopSession) retain(state chat.AgentState) {
 	// Tools contain execution-bound closures. Only portable state survives a run.
 	state.Tools = nil
-	state.StreamMessage = nil
-	state.PendingToolCalls = nil
 	s.state = state
 }
 

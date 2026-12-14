@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -25,10 +25,10 @@ type fakeBudgetClient struct {
 	calls         int64 // atomic
 }
 
-func (f *fakeBudgetClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (f *fakeBudgetClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	atomic.AddInt64(&f.calls, 1)
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{
-			ID: "1", Name: "task_done", Args: json.RawMessage("{}")})), StopReason: agentgo.StopReasonToolUse, Usage: &agentgo.Usage{Input: int(f.perCallTokens), Output: 0, TotalTokens: int(f.perCallTokens)}}},
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{
+			ID: "1", Name: "task_done", Args: json.RawMessage("{}")})), StopReason: chat.StopReasonToolUse, Usage: &chat.Usage{Input: int(f.perCallTokens), Output: 0, TotalTokens: int(f.perCallTokens)}}},
 		nil
 }
 
@@ -168,6 +168,6 @@ func TestRunningScanAndSummaryShareBudget(t *testing.T) {
 }
 
 func (f *fakeBudgetClient) SupportsTools() bool { return true }
-func (f *fakeBudgetClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
+func (f *fakeBudgetClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
 }

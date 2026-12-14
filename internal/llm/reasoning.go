@@ -5,17 +5,17 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 var ErrOutputTruncated = errors.New("model output reached the token limit")
 
 // CompleteText is CCR's completion policy for tasks requiring a whole visible answer.
-func CompleteText(response *agentgo.LLMResponse) (string, error) {
+func CompleteText(response *chat.LLMResponse) (string, error) {
 	if response == nil {
 		return "", fmt.Errorf("model returned no response")
 	}
-	if response.Message.StopReason == agentgo.StopReasonLength {
+	if response.Message.StopReason == chat.StopReasonLength {
 		return "", ErrOutputTruncated
 	}
 	text := strings.TrimSpace(stripThinkTags(response.Message.TextContent()))

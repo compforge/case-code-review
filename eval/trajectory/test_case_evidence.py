@@ -12,7 +12,7 @@ from eval.trajectory.case_evidence import prompt_outline
 
 class CaseEvidenceTests(unittest.TestCase):
     def test_prompt_preserves_order_sections_and_unknown_requests(self):
-        node = {"id": "call", "session": {"source": "agentgo", "id": "s"},
+        node = {"id": "call", "session": {"source": "pig", "id": "s"},
                 "request": {"input": {"messages": [
                     {"role": "system", "content": "# Policy\nCheck recovery"},
                     {"role": "user", "content": "task"},
@@ -40,8 +40,8 @@ class CaseEvidenceTests(unittest.TestCase):
             selected.write_text(json.dumps({"case_id": "case", "session": str(recording),
                                            "session_sha256": review_sha256(recording),
                                            "unit_ids": ["u1"], "diagnosis": diagnosis}) + "\n")
-            node = {"kind": "model_call", "id": "m", "session": {"source": "agentgo", "id": "s"},
-                    "evidence": [{"source": "agentgo", "id": "7"}],
+            node = {"kind": "model_call", "id": "m", "session": {"source": "pig", "id": "s"},
+                    "evidence": [{"source": "pig", "id": "7"}],
                     "request": {"input": {"messages": [{"role": "user", "content": "recovery"}]}}}
             job = {"schema_version": "agent-ledger/job@1", "job": {"source": "ccr", "id": "r/u1"},
                    "attributes": {"unit_id": "u1"}, "status": "completed", "issues": ["missing tool result"],

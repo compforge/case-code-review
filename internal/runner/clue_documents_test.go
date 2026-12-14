@@ -1,14 +1,12 @@
 package runner
 
 import (
-	"context"
-	"errors"
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
@@ -29,16 +27,12 @@ func TestClueDocumentsLeaveFixedInstructionsAndShareBody(t *testing.T) {
 		t.Fatal("lost clue identity or changed Unit facts")
 	}
 	for _, document := range documents {
-		if _, ok := document.(interface{ FixedContext() agentgo.AgentMessage }); ok {
+		if _, ok := document.(interface{ FixedContext() chat.AgentMessage }); ok {
 			t.Fatal("doc is a fixed instruction")
 		}
 	}
-	stop := errors.New("projection-only")
-	agent := agentgo.NewAgent(agentgo.WithBeforeRun(func(_ context.Context, run agentgo.BeforeRunContext) error {
-		if err := msg.RegisterArtifacts(run.Artifacts, documents); err != nil {
-			return err
-		}
-		projected := msg.TransformMaterials(agentgo.ProjectInput{Messages: documents, Artifacts: run.Artifacts})
+	withClueManager(t, documents, func(manager chat.ArtifactManager) {
+		projected := msg.TransformMaterials(chat.ProjectInput{Messages: documents, Artifacts: manager})
 		var content strings.Builder
 		for _, message := range projected {
 			content.WriteString(message.TextContent())
@@ -59,9 +53,5 @@ func TestClueDocumentsLeaveFixedInstructionsAndShareBody(t *testing.T) {
 			t.Fatalf("no reduction: old=%d new=%d", oldTokens, newTokens)
 		}
 		t.Logf("synthetic repeated ClueDoc fixture: before=%d after=%d estimated tokens (%.1f%% reduction)", oldTokens, newTokens, 100*float64(oldTokens-newTokens)/float64(oldTokens))
-		return stop
-	}))
-	if err := agent.Prompt(t.Context(), "review"); !errors.Is(err, stop) {
-		t.Fatal(err)
-	}
+	})
 }

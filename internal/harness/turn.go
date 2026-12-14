@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -27,7 +27,7 @@ type tokenAllowance interface {
 
 // turnController owns per-turn injections and convergence state. ContextManager
 // only projects and compacts messages; business-neutral turn timing belongs to
-// the Execution lifecycle exposed by AgentGo's BeforeTurn hook.
+// the Execution lifecycle at PiG's PrepareRequest boundary.
 type turnController struct {
 	maxTurns       int
 	wrapUpAfter    int
@@ -69,16 +69,16 @@ func newTurnController(spec ExecutionSpec) *turnController {
 
 func (c *turnController) BeforeTurn(
 	ctx context.Context,
-	turn agentgo.BeforeTurnContext,
-) ([]agentgo.AgentMessage, error) {
+	turn chat.BeforeTurnContext,
+) ([]chat.AgentMessage, error) {
 	c.mu.Lock()
 	c.currentTurn = turn.TurnIndex
 	c.mu.Unlock()
-	var messages []agentgo.AgentMessage
+	var messages []chat.AgentMessage
 	if c.provider != nil {
 		messages = append(messages, c.provider.PullTurnContext(ctx, c.scope)...)
 	}
-	contextMessages := append(append([]agentgo.AgentMessage(nil), turn.Context.Messages...), messages...)
+	contextMessages := append(append([]chat.AgentMessage(nil), turn.Context.Messages...), messages...)
 	c.shouldWrapUp(ctx, turn.TurnIndex, contextMessages)
 	if c.takeReminder() {
 		messages = append(messages, msg.FixedText("user", c.wrapUpPrompt))
@@ -107,7 +107,7 @@ func (c *turnController) modelDeadline() time.Time {
 	return c.wrapUpAt
 }
 
-func (c *turnController) observeUsage(usage *agentgo.Usage) {
+func (c *turnController) observeUsage(usage *chat.Usage) {
 	if usage == nil {
 		return
 	}
@@ -117,7 +117,7 @@ func (c *turnController) observeUsage(usage *agentgo.Usage) {
 	c.outputIndex++
 }
 
-func (c *turnController) shouldWrapUp(ctx context.Context, turnIndex int, messages []agentgo.AgentMessage) bool {
+func (c *turnController) shouldWrapUp(ctx context.Context, turnIndex int, messages []chat.AgentMessage) bool {
 	if c.wrapUpPrompt == "" {
 		return false
 	}
@@ -185,8 +185,8 @@ func (c *turnController) shouldWrapUp(ctx context.Context, turnIndex int, messag
 // it estimates the new baseline instead. Per-tool view limits avoid counting raw
 // evidence that cannot reach the model. Cross-message dedup can reduce it further,
 // so this is a conservative forecast, not a reservation or a billing ceiling.
-func (c *turnController) forecast(messages []agentgo.AgentMessage) (investigation, wrapUp int64) {
-	estimate := agentcontext.EstimateContextTokens(msg.LimitToolMessages(messages))
+func (c *turnController) forecast(messages []chat.AgentMessage) (investigation, wrapUp int64) {
+	estimate := memory.EstimateContextTokens(msg.LimitToolMessages(messages))
 	input := int64(estimate.Tokens)
 	if estimate.UsageTokens == 0 {
 		input += int64(c.toolTokens)

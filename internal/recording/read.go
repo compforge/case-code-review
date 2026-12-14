@@ -8,9 +8,9 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/compforge/agentgo"
-	agentsession "github.com/compforge/agentgo/session"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 )
@@ -153,8 +153,8 @@ func (t *Transcript) readLoop(path string) error {
 		facts["uuid"] = fmt.Sprintf("%s/%d", record.SessionID, record.Seq)
 		callKey := record.RunID + "/" + data.ToolID
 		executionKey := textField(facts, "execution_id")
-		switch agentgo.EventType(record.Type) {
-		case agentgo.EventModelRequest:
+		switch chat.EventType(record.Type) {
+		case chat.EventModelRequest:
 			if data.ModelRequest == nil {
 				return nil
 			}
@@ -165,9 +165,9 @@ func (t *Transcript) readLoop(path string) error {
 			facts["tools"] = data.ModelRequest.Tools
 			if data.ModelRequest.Config != nil {
 				cfg := data.ModelRequest.Config
-				facts["model_call"] = &agentgo.ModelCallSettings{ThinkingLevel: cfg.ThinkingLevel, MaxTokens: cfg.MaxTokens, ThinkingBudget: cfg.ThinkingBudget}
+				facts["model_call"] = &chat.ModelCallSettings{ThinkingLevel: cfg.ThinkingLevel, MaxTokens: cfg.MaxTokens, ThinkingBudget: cfg.ThinkingBudget}
 			}
-		case agentgo.EventModelExecEnd:
+		case chat.EventModelExecEnd:
 			ended[refKey(ref)] = true
 			if data.ModelCall != nil {
 				facts["model_call"] = data.ModelCall
@@ -188,7 +188,7 @@ func (t *Transcript) readLoop(path string) error {
 				}
 				return nil
 			}
-			var message agentgo.AgentMessage
+			var message chat.AgentMessage
 			if err := codec.Unmarshal(body, &message); err != nil {
 				return err
 			}
@@ -217,13 +217,13 @@ func (t *Transcript) readLoop(path string) error {
 				}
 			}
 			facts["tool_calls"] = toolCalls
-		case agentgo.EventModelResponse:
+		case chat.EventModelResponse:
 			if data.LengthRecovery == nil {
 				return nil
 			}
 			facts["type"] = "length_recovery"
 			facts["length_recovery"] = data.LengthRecovery
-		case agentgo.EventToolExecEnd:
+		case chat.EventToolExecEnd:
 			ended[refKey(ref)] = true
 			facts["type"] = "tool_result"
 			facts["tool_name"] = data.Tool
@@ -240,12 +240,12 @@ func (t *Transcript) readLoop(path string) error {
 				facts["result"] = text
 				facts["metadata"] = data.ToolResult.Details
 			}
-		case agentgo.EventContextProjected:
+		case chat.EventContextProjected:
 			projections[executionKey]++
 			facts["type"] = "context_projected"
 			facts["projection_no"] = projections[executionKey]
 			facts["items"] = data.ContextItems
-		case agentgo.EventContextCompacted:
+		case chat.EventContextCompacted:
 			if data.Compaction == nil {
 				return nil
 			}

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -44,7 +44,7 @@ func NewClueMessage(clue unit.Clue) *ClueMessage {
 	return &ClueMessage{Clue: clue, timestamp: time.Now(), label: string(clue.Relation)}
 }
 func (d *ClueMessage) GetTimestamp() time.Time { return d.timestamp }
-func (d *ClueMessage) MaterialArtifact() agentgo.Artifact {
+func (d *ClueMessage) MaterialArtifact() chat.Artifact {
 	if d.Text == "" {
 		return nil
 	}
@@ -70,7 +70,7 @@ func (d *ClueMessage) WithMaterialReference(ref string) msg.MaterialMessage {
 
 var _ msg.MaterialMessage = (*ClueMessage)(nil)
 
-func (d *ClueMessage) render() agentgo.Message {
+func (d *ClueMessage) render() chat.Message {
 	header := "Clue (" + string(d.Kind) + "): " + d.MaterialReference()
 	if d.label != "" {
 		header += " — " + strings.TrimSpace(d.label)
@@ -82,25 +82,25 @@ func (d *ClueMessage) render() agentgo.Message {
 	if d.duplicateOf != "" {
 		body = "[Same body: " + d.duplicateOf + "]"
 	}
-	return agentgo.Message{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock(header + "\n" + body)}}
+	return chat.Message{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock(header + "\n" + body)}}
 }
-func (d *ClueMessage) GetRole() agentgo.Role   { return agentgo.RoleUser }
+func (d *ClueMessage) GetRole() chat.Role      { return chat.RoleUser }
 func (d *ClueMessage) TextContent() string     { return d.render().TextContent() }
 func (d *ClueMessage) ThinkingContent() string { return "" }
 func (d *ClueMessage) HasToolCalls() bool      { return false }
-func (d *ClueMessage) ToMessage() (agentgo.Message, bool) {
+func (d *ClueMessage) ToMessage() (chat.Message, bool) {
 	message := d.render()
 	message.Timestamp = d.timestamp
 	return message, true
 }
-func (d *ClueMessage) Raw() agentgo.AgentMessage {
+func (d *ClueMessage) Raw() chat.AgentMessage {
 	copy := *d
 	copy.reference = false
 	copy.duplicateOf = ""
 	return &copy
 }
 func (d *ClueMessage) Priority() int { return 0 }
-func (d *ClueMessage) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (d *ClueMessage) Compact(expect float64) (chat.AgentMessage, float64) {
 	copy := *d
 	copy.duplicateOf = ""
 	if d.Kind != unit.ClueDoc {
@@ -117,12 +117,12 @@ func (d *ClueMessage) Compact(expect float64) (agentgo.AgentMessage, float64) {
 	}
 	return &copy, float64(currentTokens) / float64(max(rawTokens, 1))
 }
-func (d *ClueMessage) ContextItems() []agentgo.ContextItem {
+func (d *ClueMessage) ContextItems() []chat.ContextItem {
 	representation := "full"
 	if d.reference || d.duplicateOf != "" {
 		representation = "reference"
 	}
-	return []agentgo.ContextItem{{ContextKey: agentgo.ContextKey{Kind: "clue", Identity: (ClueArtifact{ClueKind: d.Kind, Text: d.Text}).ID()}, Representation: representation, Ref: d.Ref, Reason: d.label}}
+	return []chat.ContextItem{{ContextKey: chat.ContextKey{Kind: "clue", Identity: (ClueArtifact{ClueKind: d.Kind, Text: d.Text}).ID()}, Representation: representation, Ref: d.Ref, Reason: d.label}}
 }
 
 func clueCodecOptions() []codec.Option {

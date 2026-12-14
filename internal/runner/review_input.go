@@ -4,7 +4,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/recording"
@@ -19,7 +19,7 @@ import (
 type reviewInput struct {
 	changeFiles, specCases, rules, seeAlso, projectContext, usageSites string
 	usageCount                                                         int
-	documents                                                          []agentgo.AgentMessage
+	documents                                                          []chat.AgentMessage
 	own, related                                                       []*msg.File
 	initial                                                            []msg.FileContextEntry
 	outcomes                                                           []string
@@ -56,10 +56,10 @@ func (a *Runner) prepareReviewInput(ctx context.Context, u unit.Unit) reviewInpu
 	return reviewInput{changeFiles: changeFilesExcludingCurrent, specCases: specCases, rules: rule, seeAlso: seeAlso, projectContext: projectContext, usageSites: usageSites, usageCount: usageCount, documents: documents, own: own, related: related, initial: initial, outcomes: outcomes, outlineAttempts: attempts}
 }
 
-func (a *Runner) reviewMessages(u unit.Unit, input reviewInput, planResult string) []agentgo.AgentMessage {
+func (a *Runner) reviewMessages(u unit.Unit, input reviewInput, planResult string) []chat.AgentMessage {
 	rawMsgs := a.args.Template.MainTask.Messages
-	buildMessages := func(unitSource, relatedSource string) []agentgo.Message {
-		messages := make([]agentgo.Message, 0, len(rawMsgs))
+	buildMessages := func(unitSource, relatedSource string) []chat.Message {
+		messages := make([]chat.Message, 0, len(rawMsgs))
 		for _, m := range rawMsgs {
 			content := m.Content
 			content = strings.ReplaceAll(content, "{{current_system_date_time}}", a.currentDate)
@@ -91,7 +91,7 @@ func (a *Runner) reviewMessages(u unit.Unit, input reviewInput, planResult strin
 				content = stripEmptyPlanBlock(content)
 			}
 			content = strings.ReplaceAll(content, "{{plan_guidance}}", planResult)
-			messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+			messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 		}
 		return messages
 	}

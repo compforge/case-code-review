@@ -9,13 +9,13 @@ import (
 	"strings"
 	"time"
 
-	agentview "github.com/compforge/agent-ledger/go/agentgo/observation"
 	"github.com/compforge/agent-ledger/go/observation"
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
-	agentsession "github.com/compforge/agentgo/session"
+
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 // Jobs lists admitted Units without reading any native Session body.
@@ -298,7 +298,7 @@ func loadJobCalls(path string, refs map[string]operation.ID, files map[string]bo
 			view.Issues = append(view.Issues, fmt.Sprintf("Session %s: %v", name, err))
 			continue
 		}
-		session, err := agentview.ReadSessionView(file, messageCodec)
+		session, err := agentsession.ReadSessionView(file, messageCodec)
 		file.Close()
 		if err != nil {
 			view.Issues = append(view.Issues, fmt.Sprintf("Session %s: %v", name, err))
@@ -313,7 +313,7 @@ func loadJobCalls(path string, refs map[string]operation.ID, files map[string]bo
 			if node.Kind() != "model_call" && node.Kind() != "tool_call" {
 				continue
 			}
-			var exec agentgo.Execution
+			var exec chat.Execution
 			raw, _ := json.Marshal(node.Base().Attributes["execution"])
 			if json.Unmarshal(raw, &exec) != nil {
 				continue

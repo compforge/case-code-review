@@ -7,11 +7,10 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 
 	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
@@ -21,8 +20,8 @@ import (
 
 func TestContextBudgetFailureStopsBeforeModel(t *testing.T) {
 	manager := newContextManager(ExecutionSpec{ContextWindow: 100, FileEvictEnabled: true}, &scriptedClient{})
-	input := []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))}
-	projection, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
+	input := []chat.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))}
+	projection, err := manager.Compact(t.Context(), chat.CompactInput{Messages: input}, chat.CompactReasonThreshold)
 	if !errors.Is(err, compactor.ErrBudget) || projection.Changed {
 		t.Fatalf("budget failure = %v, committed=%v", err, projection.Changed)
 	}
@@ -35,10 +34,10 @@ func TestExecutionRejectsOversizedProtectedContext(t *testing.T) {
 	model := &scriptedClient{}
 	result, err := runExecution(t.Context(), ExecutionSpec{
 		ChatModel: model, ContextWindow: 100, MaxTokens: 1000, MaxTurns: 1,
-		Messages: []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))},
+		Messages: []chat.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))},
 		Session:  history, Scope: recording.Scope{ID: "unit-1"},
 	})
-	if err != nil || result.State != OutcomeTruncated || !strings.Contains(result.Reason, agentgo.ErrContextBudgetExceeded.Error()) {
+	if err != nil || result.State != OutcomeTruncated || !strings.Contains(result.Reason, chat.ErrContextBudgetExceeded.Error()) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	if len(model.Requests()) != 0 || history.LLMFailures() != 0 {
@@ -46,71 +45,77 @@ func TestExecutionRejectsOversizedProtectedContext(t *testing.T) {
 	}
 }
 
-type overlappingSummaryModel struct {
-	scriptedClient
-	started  chan struct{}
-	canceled chan struct{}
-}
-
-func (m *overlappingSummaryModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, options ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	execution, _ := agentgo.ExecutionFromContext(ctx)
-	if execution.ParentID != "" {
-		close(m.started)
-		<-ctx.Done()
-		close(m.canceled)
-		return nil, ctx.Err()
-	}
-	select {
-	case <-m.started:
-		return m.scriptedClient.GenerateStream(ctx, messages, tools, options...)
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-}
-
-// +case:id=background_summary_overlaps_review,desc=`a request crosses the soft threshold while the summary provider is blocked`,expect=`the conversation completes and the run cancels the summary before closing its records`
-func TestExecutionOverlapsBackgroundSummaryWithConversation(t *testing.T) {
+// +case:id=threshold_summary_before_review,desc=`the projected request reaches the compaction threshold`,expect=`the review waits for the summary and uses the accepted history, or the original input if summarization fails within budget`
+func TestExecutionCompactsBeforeConversation(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
-	defer history.Finalize()
-	messages := []agentgo.AgentMessage{msg.FixedText("user", "review")}
+	messages := []chat.AgentMessage{msg.FixedText("user", "review the main diff")}
 	for range 7 {
 		messages = append(messages, msg.Text("user", strings.Repeat("review evidence and reasoning ", 30)))
 	}
-	input, err := agentgo.EstimateRequestTokens(agentgo.LLMRequest{Messages: agentgo.ToMessages(ProjectContext(messages, nil, false))})
+	input, err := chat.EstimateRequestTokens(chat.LLMRequest{Messages: chat.ToMessages(ProjectContext(messages, nil, false))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := &overlappingSummaryModel{started: make(chan struct{}), canceled: make(chan struct{})}
-	model.responses = []*agentgo.LLMResponse{textResponse("review complete")}
-	result, err := runExecution(ctx, ExecutionSpec{
-		ChatModel: model, ContextWindow: input + input/10, MaxTurns: 1, NaturalCompletion: true,
-		Messages: messages, Session: history, Scope: recording.Scope{ID: "unit-1"},
+	for _, tc := range []struct {
+		name, summary, want, absent string
+	}{
+		{"accepted", "condensed evidence", "condensed evidence", "review evidence and reasoning"},
+		{"invalid summary", "   ", "review evidence and reasoning", "condensed evidence"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
+			defer history.Finalize()
+			model := &scriptedClient{responses: []*chat.LLMResponse{textResponse(tc.summary), textResponse("review complete")}}
+			result, err := runExecution(t.Context(), ExecutionSpec{
+				ChatModel: model, ContextWindow: input + input/10, MaxTurns: 1, NaturalCompletion: true,
+				Messages: messages, Session: history, Scope: recording.Scope{ID: "unit-1"},
+			})
+			if err != nil || result.State != OutcomeCompleted {
+				t.Fatalf("result=%+v err=%v", result, err)
+			}
+			requests := model.Requests()
+			if len(requests) != 2 || !strings.Contains(requestText(requests[0]), "Summarize only") {
+				t.Fatalf("expected summary then review, got %d calls", len(requests))
+			}
+			review := requestText(requests[1])
+			if !strings.Contains(review, "review the main diff") || !strings.Contains(review, tc.want) || strings.Contains(review, tc.absent) {
+				t.Fatalf("unexpected review context: %.200s", review)
+			}
+			history.Finalize()
+			records := readExecutionRecords(t, history, "llm_request")
+			if len(records) != 2 || records[0]["taskType"] != string(recording.MemoryCompressionTask) || records[1]["taskType"] != string(recording.MainTask) {
+				t.Fatalf("expected separate summary and review records, got %d", len(records))
+			}
+		})
+	}
+}
+
+type overflowClient struct {
+	scriptedClient
+	reviews []string
+}
+
+func (m *overflowClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	execution, _ := chat.ExecutionFromContext(ctx)
+	if execution.ParentID != "" {
+		return m.scriptedClient.GenerateStream(ctx, messages, tools, opts...)
+	}
+	m.reviews = append(m.reviews, requestText(chat.LLMRequest{Messages: messages}))
+	return nil, errors.New("context_length_exceeded")
+}
+
+// +case:id=overflow_one_retry,desc=`the provider rejects both the original and compressed request`,expect=`compress once and report the second overflow without retrying again`
+func TestProviderOverflowRetriesOnceWithSummary(t *testing.T) {
+	model := &overflowClient{scriptedClient: scriptedClient{responses: []*chat.LLMResponse{textResponse("short summary")}}}
+	result, err := runExecution(t.Context(), ExecutionSpec{
+		ChatModel: model, ContextWindow: 10000, MaxTurns: 1, NaturalCompletion: true,
+		Messages: []chat.AgentMessage{msg.FixedText("user", "review the diff"), msg.Text("user", strings.Repeat("earlier evidence ", 100))},
 	})
-	if err != nil || result.State != OutcomeCompleted {
+	if err == nil || !chat.IsContextOverflow(err) || result.State != OutcomeLLMError {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
-	select {
-	case <-model.canceled:
-	default:
-		t.Fatal("background model call still active after the execution returned")
-	}
-	if requests := model.Requests(); len(requests) != 1 || !strings.Contains(requestText(requests[0]), "review evidence and reasoning") {
-		t.Fatalf("conversation did not use its existing context while summary ran: %d requests", len(requests))
-	}
-	if history.LLMFailures() != 0 {
-		t.Fatalf("canceled background call counted as a failure: %d", history.LLMFailures())
-	}
-	history.Finalize()
-	counts := map[string]int{}
-	for _, record := range readExecutionRecords(t, history, "llm_request") {
-		key, _ := record["taskType"].(string)
-		counts[key]++
-	}
-	if counts[string(recording.MemoryCompressionTask)] != 1 || counts[string(recording.MainTask)] != 1 {
-		t.Fatalf("recorded requests by task type: %v", counts)
+	if len(model.Requests()) != 1 || len(model.reviews) != 2 || !strings.Contains(model.reviews[0], "earlier evidence") || !strings.Contains(model.reviews[1], "short summary") {
+		t.Fatalf("got %d summaries and %d review attempts", len(model.Requests()), len(model.reviews))
 	}
 }
 
@@ -122,7 +127,7 @@ func TestContextZoneReportUsesTimeline(t *testing.T) {
 	}
 	ctx := operation.NewContext(t.Context(), operation.Ref{ReviewID: id})
 	manager := newContextManager(ExecutionSpec{ContextWindow: 400, FileEvictEnabled: true}, &scriptedClient{})
-	_, err := manager.Compact(ctx, agentgo.CompactInput{Messages: []agentgo.AgentMessage{msg.FixedText("user", "review the file"), msg.NewFile("example.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}}, agentgo.CompactReasonThreshold)
+	_, err := manager.Compact(ctx, chat.CompactInput{Messages: []chat.AgentMessage{msg.FixedText("user", "review the file"), msg.NewFile("example.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +159,7 @@ func TestContextCompactionReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		Messages []agentgo.Message `json:"messages"`
+		Messages []chat.Message    `json:"messages"`
 		Result   msg.LLMToolResult `json:"result"`
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil {
@@ -163,7 +168,7 @@ func TestContextCompactionReplay(t *testing.T) {
 	input := msg.Wrap(fixture.Messages)
 	latest := -1
 	for i, message := range input {
-		if wire, ok := message.(agentgo.Message); ok && i == 1 && wire.Role == agentgo.RoleUser {
+		if wire, ok := message.(chat.Message); ok && i == 1 && wire.Role == chat.RoleUser {
 			input[i] = msg.Instruction{Message: wire}
 		}
 		if fixture.Messages[i].Metadata["tool_call_id"] == fixture.Result.ToolCallID {
@@ -174,9 +179,9 @@ func TestContextCompactionReplay(t *testing.T) {
 		t.Fatal("raw tool result not found in captured request")
 	}
 	input, _ = normalizeContextMessages(input)
-	before := agentcontext.EstimateTotal(input)
-	policy := newContextCompactor(ExecutionSpec{FileEvictEnabled: true}, &scriptedClient{responses: []*agentgo.LLMResponse{{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock("<summary>older evidence</summary>")}}}}}, before, before/5)
-	change, err := policy.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
+	before := memory.EstimateTotal(input)
+	policy := newContextCompactor(ExecutionSpec{FileEvictEnabled: true}, &scriptedClient{responses: []*chat.LLMResponse{{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock("<summary>older evidence</summary>")}}}}}, before, before/5)
+	change, err := policy.Compact(t.Context(), chat.CompactInput{Messages: input}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +202,7 @@ func TestExecutionReportsContextBudgetAsTruncated(t *testing.T) {
 	client := &scriptedClient{}
 	result, err := runExecution(t.Context(), ExecutionSpec{
 		ChatModel: client, ContextWindow: 100, MaxTurns: 2,
-		Messages: []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required constraints ", 200))},
+		Messages: []chat.AgentMessage{msg.FixedText("user", strings.Repeat("required constraints ", 200))},
 		ToolDefs: []llm.ToolDef{toolDef("task_done")},
 	})
 	if err != nil {

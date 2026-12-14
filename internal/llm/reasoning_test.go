@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestPerCallEffortReachesOpenAIWire(t *testing.T) {
@@ -25,7 +25,7 @@ func TestPerCallEffortReachesOpenAIWire(t *testing.T) {
 	defaults := map[string]any{"thinking": map[string]any{"type": "enabled"}, "reasoning_effort": "high", "custom_flag": true}
 	client := newOpenAIModel(ModelConfig{URL: server.URL, Model: "test", APIKey: "fake", ExtraBody: defaults})
 	for _, effort := range []string{"minimal", "low", "medium", "high", "xhigh", "max", "off", "none", "auto", ""} {
-		response, err := Call(t.Context(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("work")}}}, Config: &agentgo.CallConfig{ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(effort))}})
+		response, err := Call(t.Context(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("work")}}}, Config: &chat.CallConfig{ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(effort))}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -66,7 +66,7 @@ func TestPerCallEffortReachesAnthropicWire(t *testing.T) {
 	defer server.Close()
 	client := newAnthropicModel(ModelConfig{URL: server.URL, Model: "test", APIKey: "fake", ExtraBody: map[string]any{"thinking": map[string]any{"type": "adaptive"}, "output_config": map[string]any{"effort": "high", "custom_flag": true}}})
 	for _, effort := range []string{"low", "max", "off", ""} {
-		_, err := Call(t.Context(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("work")}}}, Config: &agentgo.CallConfig{ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(effort))}})
+		_, err := Call(t.Context(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("work")}}}, Config: &chat.CallConfig{ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(effort))}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,18 +94,18 @@ func TestPerCallEffortReachesAnthropicWire(t *testing.T) {
 func TestCompleteTextRejectsTruncatedAndReasoningOnlyResponses(t *testing.T) {
 	visible := "partial plan"
 	for _, reason := range []string{"length"} {
-		response := &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock(visible)}, StopReason: agentgo.StopReason(reason)}}
+		response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(visible)}, StopReason: chat.StopReason(reason)}}
 
 		if text, err := CompleteText(response); text != "" || !errors.Is(err, ErrOutputTruncated) {
 			t.Fatalf("text=%q error=%v", text, err)
 		}
 	}
-	response := &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.ThinkingBlock("private reasoning")}, StopReason: agentgo.StopReasonStop}}
+	response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.ThinkingBlock("private reasoning")}, StopReason: chat.StopReasonStop}}
 
 	if _, err := CompleteText(response); err == nil {
 		t.Fatal("reasoning used as final answer")
 	}
-	response.Message.Content = []agentgo.ContentBlock{agentgo.TextBlock(visible)}
+	response.Message.Content = []chat.ContentBlock{chat.TextBlock(visible)}
 	if text, err := CompleteText(response); err != nil || text != visible {
 		t.Fatalf("text=%q error=%v", text, err)
 	}

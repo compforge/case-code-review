@@ -10,8 +10,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -22,14 +22,14 @@ import (
 type explorationClockClient struct {
 	*scriptedClient
 	delays   []time.Duration
-	attempts []agentgo.LLMRequest
+	attempts []chat.LLMRequest
 
 	deadlines []time.Time
 }
 
-func (c *explorationClockClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
-	config := agentgo.ResolveCallConfig(opts)
-	request := agentgo.LLMRequest{Messages: messages,
+func (c *explorationClockClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+	config := chat.ResolveCallConfig(opts)
+	request := chat.LLMRequest{Messages: messages,
 		Tools: tools, Config: &config}
 
 	c.attempts = append(c.attempts, request)
@@ -48,7 +48,7 @@ func (c *explorationClockClient) Generate(ctx context.Context, messages []agentg
 // +case:id=exploration_expiry_preserves_wrapup,desc=`a tool finishes after the exploration limit`,expect=`the next model request enters wrap-up and retains the caller deadline`
 func TestExplorationExpiryDuringToolCallPreservesWrapUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*agentgo.LLMResponse{
+		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*chat.LLMResponse{
 			toolCallResponse("read_files", `{"reads":[{"file_path":"a.go"}]}`, nil),
 			toolCallResponseID("result", "submit_result", `{}`, nil),
 		}}, delays: []time.Duration{4 * time.Minute, 10 * time.Minute}}
@@ -67,7 +67,7 @@ func TestExplorationExpiryDuringToolCallPreservesWrapUp(t *testing.T) {
 		})
 		began := time.Now()
 		result, err := runExecution(context.Background(), ExecutionSpec{
-			ChatModel: client, Model: "test", Messages: []agentgo.AgentMessage{msg.Text("user", "review")},
+			ChatModel: client, Model: "test", Messages: []chat.AgentMessage{msg.Text("user", "review")},
 			ToolDefs: []llm.ToolDef{toolDef("read_files"), toolDef("submit_result")}, ToolHandler: handler,
 			MaxTurns: 10, WrapUpAt: began.Add(5 * time.Minute), WrapUpPrompt: "exploration finished; submit mature claims", WrapUpAllowedTools: []string{"submit_result"}, NaturalCompletion: true,
 		})
@@ -92,7 +92,7 @@ func TestExplorationClockDoesNotDetachCallerCancellation(t *testing.T) {
 		timer := time.AfterFunc(time.Minute, cancel)
 		defer timer.Stop()
 		client := &explorationClockClient{scriptedClient: &scriptedClient{}, delays: []time.Duration{10 * time.Minute}}
-		result, _ := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, MaxTurns: 5, WrapUpAt: time.Now().Add(-time.Minute), WrapUpPrompt: "finish now", NaturalCompletion: true})
+		result, _ := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")}, MaxTurns: 5, WrapUpAt: time.Now().Add(-time.Minute), WrapUpPrompt: "finish now", NaturalCompletion: true})
 		if result.State != OutcomeAborted {
 			t.Fatalf("caller cancellation lost during wrap-up: %+v", result)
 		}
@@ -102,7 +102,7 @@ func TestExplorationClockDoesNotDetachCallerCancellation(t *testing.T) {
 func TestExplorationClockHasNoEarlyTimeReserve(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c := newTurnController(ExecutionSpec{WrapUpAt: time.Now().Add(5 * time.Minute), WrapUpPrompt: "finish"})
-		turn := agentgo.BeforeTurnContext{TurnIndex: 1}
+		turn := chat.BeforeTurnContext{TurnIndex: 1}
 		time.Sleep(4*time.Minute + 59*time.Second)
 		messages, err := c.BeforeTurn(context.Background(), turn)
 		if err != nil || len(messages) != 0 {
@@ -127,7 +127,7 @@ func TestDynamicWrapUpBoundaryControlsTurnsAndInFlightTools(t *testing.T) {
 		defer cancel()
 		boundary := began.Add(50 * time.Second)
 		c := newTurnController(ExecutionSpec{WrapUpPrompt: "finish", WrapUpDeadline: func() time.Time { return boundary }})
-		turn := agentgo.BeforeTurnContext{TurnIndex: 1}
+		turn := chat.BeforeTurnContext{TurnIndex: 1}
 		messages, _ := c.BeforeTurn(ctx, turn)
 		if len(messages) != 0 {
 			t.Fatal("generic 90-second reserve overrode explicit budget")
@@ -151,12 +151,12 @@ func TestExplorationModelCallResumesWrapUp(t *testing.T) {
 		began := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*agentgo.LLMResponse{textResponse("review complete")}}, delays: []time.Duration{time.Minute, time.Second}}
+		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*chat.LLMResponse{textResponse("review complete")}}, delays: []time.Duration{time.Minute, time.Second}}
 		time.Sleep(9 * time.Second)
 		var events []ExecutionEvent
 		result, err := runExecution(ctx, ExecutionSpec{
 			ChatModel: client,
-			Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+			Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 			MaxTurns:  10, WrapUpAt: began.Add(10 * time.Second), WrapUpPrompt: "finish review now", NaturalCompletion: true,
 			Events: EventSinkFunc(func(e ExecutionEvent) { events = append(events, e) }),
 		})
@@ -192,10 +192,10 @@ func TestExplorationRecoveryPersistsOneExecution(t *testing.T) {
 	history := recording.New(t.TempDir(), "main", "test", recording.SessionOptions{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*agentgo.LLMResponse{textResponse("complete")}}, delays: []time.Duration{time.Minute, 0}}
+	client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*chat.LLMResponse{textResponse("complete")}}, delays: []time.Duration{time.Minute, 0}}
 	result, err := runExecution(ctx, ExecutionSpec{
 		ChatModel: client, Session: history, Scope: recording.Scope{ID: "unit-1", Kind: "unit"},
-		Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, MaxTurns: 10,
+		Messages: []chat.AgentMessage{msg.Text("user", "review")}, MaxTurns: 10,
 		WrapUpAt: time.Now().Add(time.Second), WrapUpPrompt: "finish", NaturalCompletion: true,
 	})
 	if err != nil || result.State != OutcomeCompleted {
@@ -256,17 +256,17 @@ func TestExplorationRecoveryPreservesCommittedState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		first := toolCallResponseID("accepted", "submit_result", `{}`, &agentgo.Usage{Input: 3, Output: 2, TotalTokens: 5})
+		first := toolCallResponseID("accepted", "submit_result", `{}`, &chat.Usage{Input: 3, Output: 2, TotalTokens: 5})
 		last := textResponse("review complete")
-		last.Message.Usage = &agentgo.Usage{Input: 4, Output: 3, TotalTokens: 7}
+		last.Message.Usage = &chat.Usage{Input: 4, Output: 3, TotalTokens: 7}
 
-		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*agentgo.LLMResponse{first, last}}, delays: []time.Duration{time.Second, time.Minute, time.Second}}
+		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*chat.LLMResponse{first, last}}, delays: []time.Duration{time.Second, time.Minute, time.Second}}
 		submitted := 0
 		session := &LoopSession{}
 		defer session.Close()
 		initial := msg.NewFile("a.go", 1, 1, 1, "1|evidence")
 		result, err := runExecution(ctx, ExecutionSpec{
-			LoopSession: session, ChatModel: client, Messages: []agentgo.AgentMessage{initial},
+			LoopSession: session, ChatModel: client, Messages: []chat.AgentMessage{initial},
 			ToolDefs: []llm.ToolDef{toolDef("submit_result")},
 			ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
 				submitted++
@@ -305,7 +305,7 @@ func TestExplorationRecoveryRetainsCallerLimits(t *testing.T) {
 					time.AfterFunc(tc.abort, cancel)
 				}
 				client := &explorationClockClient{scriptedClient: &scriptedClient{}, delays: []time.Duration{time.Minute, time.Minute}}
-				result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, MaxTurns: 10, WrapUpAt: time.Now().Add(10 * time.Second), WrapUpPrompt: "finish", NaturalCompletion: true})
+				result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")}, MaxTurns: 10, WrapUpAt: time.Now().Add(10 * time.Second), WrapUpPrompt: "finish", NaturalCompletion: true})
 				if err == nil || result.State != tc.want || len(client.attempts) != tc.calls {
 					t.Fatalf("result=%+v calls=%d err=%v", result, len(client.attempts), err)
 				}
@@ -315,18 +315,18 @@ func TestExplorationRecoveryRetainsCallerLimits(t *testing.T) {
 }
 
 func TestExplorationMiddlewareDistinguishesRequestFailures(t *testing.T) {
-	for _, kind := range []agentgo.ExecutionKind{agentgo.ExecutionKindModel, agentgo.ExecutionKindCompact} {
+	for _, kind := range []chat.ExecutionKind{chat.ExecutionKindModel, chat.ExecutionKindCompact} {
 		for _, expired := range []bool{false, true} {
 			t.Run(string(kind)+fmt.Sprint(expired), func(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 					defer cancel()
 					e := &Execution{turns: newTurnController(ExecutionSpec{WrapUpAt: time.Now().Add(10 * time.Second), WrapUpPrompt: "finish"})}
-					_, err := e.modelMiddleware()(ctx, agentgo.ModelExecution{Execution: agentgo.Execution{Kind: kind}}, func(callCtx context.Context, _ agentgo.ModelExecution) (agentgo.ModelResult, error) {
+					_, err := e.modelMiddleware()(ctx, chat.ModelExecution{Execution: chat.Execution{Kind: kind}}, func(callCtx context.Context, _ chat.ModelExecution) (chat.ModelResult, error) {
 						if expired {
 							<-callCtx.Done()
 						}
-						return agentgo.ModelResult{}, context.DeadlineExceeded
+						return chat.ModelResult{}, context.DeadlineExceeded
 					})
 					if errors.Is(err, errExplorationExpired) != expired || !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 						t.Fatalf("err=%v parent=%v", err, ctx.Err())
@@ -341,11 +341,11 @@ func TestExplorationRecoveryFromSummaryTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		var messages []agentgo.AgentMessage
+		var messages []chat.AgentMessage
 		for range 8 {
 			messages = append(messages, msg.Text("user", strings.Repeat("review evidence and reasoning ", 30)))
 		}
-		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*agentgo.LLMResponse{
+		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*chat.LLMResponse{
 			textResponse("<summary>preserve the confirmed review facts</summary>"), textResponse("review complete"),
 		}}, delays: []time.Duration{time.Minute, time.Second, 0}}
 		result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: messages, MaxTurns: 10, MaxTokens: 400, ContextWindow: 400,
@@ -363,11 +363,11 @@ func TestExplorationRecoveryClosesInvestigationTools(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
-		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*agentgo.LLMResponse{
+		client := &explorationClockClient{scriptedClient: &scriptedClient{responses: []*chat.LLMResponse{
 			toolCallResponse("read_files", `{}`, nil), textResponse("review complete"),
 		}}, delays: []time.Duration{time.Minute, 0, 0}}
 		reads := 0
-		result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")},
+		result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")},
 			ToolDefs: []llm.ToolDef{toolDef("read_files"), toolDef("submit_result")},
 			ToolHandler: toolHandlerFunc(func(context.Context, ToolRequest) (tool.TaskCheckpoint, bool) {
 				reads++
@@ -388,7 +388,7 @@ func TestModelMiddlewareDeadline(t *testing.T) {
 		name                   string
 		parent, fixed, dynamic time.Duration
 		wrapUp                 bool
-		kind                   agentgo.ExecutionKind
+		kind                   chat.ExecutionKind
 		want                   time.Duration
 	}{
 		{name: "exploration", parent: 10 * time.Minute, fixed: 5 * time.Minute, want: 5 * time.Minute},
@@ -397,7 +397,7 @@ func TestModelMiddlewareDeadline(t *testing.T) {
 		{name: "wrap-up", parent: 10 * time.Minute, fixed: 5 * time.Minute, wrapUp: true, want: 10 * time.Minute},
 		{name: "no exploration limit", parent: 10 * time.Minute, want: 10 * time.Minute},
 		{name: "unlimited"},
-		{name: "summarization", parent: 10 * time.Minute, fixed: 5 * time.Minute, kind: agentgo.ExecutionKindCompact, want: 5 * time.Minute},
+		{name: "summarization", parent: 10 * time.Minute, fixed: 5 * time.Minute, kind: chat.ExecutionKindCompact, want: 5 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			began := time.Now()
@@ -418,14 +418,14 @@ func TestModelMiddlewareDeadline(t *testing.T) {
 			e.turns.wrapUpIssued = tc.wrapUp
 			kind := tc.kind
 			if kind == "" {
-				kind = agentgo.ExecutionKindModel
+				kind = chat.ExecutionKindModel
 			}
-			_, err := e.modelMiddleware()(ctx, agentgo.ModelExecution{Execution: agentgo.Execution{Kind: kind}}, func(callCtx context.Context, _ agentgo.ModelExecution) (agentgo.ModelResult, error) {
+			_, err := e.modelMiddleware()(ctx, chat.ModelExecution{Execution: chat.Execution{Kind: kind}}, func(callCtx context.Context, _ chat.ModelExecution) (chat.ModelResult, error) {
 				deadline, limited := callCtx.Deadline()
 				if limited != (tc.want > 0) || limited && !deadline.Equal(began.Add(tc.want)) {
 					t.Fatalf("deadline=%s limited=%v want=%s", deadline, limited, tc.want)
 				}
-				return agentgo.ModelResult{}, nil
+				return chat.ModelResult{}, nil
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -438,13 +438,13 @@ func TestModelMiddlewareDeadline(t *testing.T) {
 }
 
 func (c *explorationClockClient) SupportsTools() bool { return true }
-func (c *explorationClockClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
+func (c *explorationClockClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
 	response, err := c.Generate(ctx, messages, tools, opts...)
 	if err != nil {
 		return nil, err
 	}
-	events := make(chan agentgo.StreamEvent, 1)
-	events <- agentgo.StreamEvent{Type: agentgo.StreamEventDone, Message: response.Message}
+	events := make(chan chat.StreamEvent, 1)
+	events <- chat.StreamEvent{Type: chat.StreamEventDone, Message: response.Message}
 	close(events)
 	return events, nil
 }

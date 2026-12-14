@@ -10,9 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
-	"github.com/compforge/agentgo/tools/codemode"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 
 	"github.com/qiankunli/case-code-review/internal/harness"
 	"github.com/qiankunli/case-code-review/internal/harness/board"
@@ -45,11 +44,11 @@ type Outcome struct {
 // Harness receives only its domain-neutral interfaces.
 type Executor struct {
 	sessionCodecOptions     []codec.Option
-	chatModel               agentgo.ChatModel
+	chatModel               chat.ChatModel
 	model                   string
 	reasoningEffort         string
 	tools                   *tool.Registry
-	codeMode                *codemode.Tool
+	codeMode                *harness.CodeMode
 	toolDefs                []llm.ToolDef
 	session                 *recording.Review
 	handler                 harness.ToolHandler
@@ -79,7 +78,7 @@ type Executor struct {
 
 type ExecutorConfig struct {
 	SessionCodecOptions     []codec.Option
-	ChatModel               agentgo.ChatModel
+	ChatModel               chat.ChatModel
 	Model                   string
 	ReasoningEffort         string
 	Tools                   *tool.Registry
@@ -134,7 +133,7 @@ func (e *Executor) OpenCodeMode(ctx context.Context) error {
 	if e.tools == nil {
 		return nil
 	}
-	var children []agentgo.Tool
+	var children []chat.Tool
 	for _, def := range e.toolDefs {
 		switch tool.OfName(def.Function.Name) {
 		case tool.CodeSearch, tool.FileRead, tool.FileReadDiff:
@@ -146,7 +145,7 @@ func (e *Executor) OpenCodeMode(ctx context.Context) error {
 	if len(children) == 0 {
 		return nil
 	}
-	group, err := codemode.New(ctx, codemode.Limits{}, children...)
+	group, err := harness.NewCodeMode(children)
 	if err != nil {
 		return fmt.Errorf("initialize R1 code mode: %w", err)
 	}
@@ -158,14 +157,14 @@ func (e *Executor) CloseCodeMode(ctx context.Context) error {
 	if e.codeMode == nil {
 		return nil
 	}
-	err := e.codeMode.Close(ctx)
+	err := e.codeMode.Close()
 	e.codeMode = nil
 	return err
 }
 
 func (e *Executor) Run(
 	ctx context.Context,
-	messages []agentgo.AgentMessage,
+	messages []chat.AgentMessage,
 	scope recording.Scope,
 	reviewUnit *unit.Unit,
 	wrapUpAt time.Time,
@@ -211,7 +210,7 @@ func (e *Executor) Run(
 		CompressionPrefixPrompt: e.compressionPrompt,
 	}
 	if e.codeMode != nil {
-		spec.ToolGroup = e.codeMode
+		spec.CodeMode = e.codeMode
 	}
 	execution, err := harness.NewExecution(spec)
 	if err != nil {
@@ -237,7 +236,7 @@ func (e *Executor) Run(
 	}, err
 }
 
-func (e *Executor) RecordUsage(usage *agentgo.Usage) {
+func (e *Executor) RecordUsage(usage *chat.Usage) {
 	if usage == nil {
 		return
 	}
@@ -357,7 +356,7 @@ type unitExecution struct {
 	boardPosted    int64
 }
 
-func (r *unitExecution) PullTurnContext(_ context.Context, _ recording.Scope) []agentgo.AgentMessage {
+func (r *unitExecution) PullTurnContext(_ context.Context, _ recording.Scope) []chat.AgentMessage {
 	r.mu.Lock()
 	r.turn++
 	r.mu.Unlock()
@@ -368,7 +367,7 @@ func (r *unitExecution) PullTurnContext(_ context.Context, _ recording.Scope) []
 	}
 	atomic.AddInt64(&r.boardPulled, int64(count))
 	atomic.AddInt64(&r.boardTokens, int64(llm.CountTokens(digest)))
-	return []agentgo.AgentMessage{msg.NewBoard(digest)}
+	return []chat.AgentMessage{msg.NewBoard(digest)}
 }
 
 func (r *unitExecution) HandleTool(

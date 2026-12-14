@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 )
 
 var ErrBudget = errors.New("context compaction cannot meet token budget")
@@ -29,20 +29,19 @@ type Report struct {
 	Err                    error
 }
 
-// ZoneCompactor owns review boundaries. AgentGo generates the checkpoint and
-// validates the final raw-history replacement before publishing it.
+// ZoneCompactor owns review boundaries. The summary model sees only the prefix up to the protected tail.
 type ZoneCompactor struct {
 	KeepRecentTokens int
 	LimitTokens      int
 	Window           int
-	Summary          agentgo.Compactor
+	Summary          chat.Compactor
 	EvictFiles       bool
 	Observe          func(context.Context, Report)
 }
 
-func (c *ZoneCompactor) Compact(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason) (change *agentgo.HistoryReplacement, err error) {
+func (c *ZoneCompactor) Compact(ctx context.Context, input chat.CompactInput, reason chat.CompactReason) (change *chat.HistoryReplacement, err error) {
 	messages := input.Messages
-	report := Report{Started: time.Now(), Before: agentcontext.EstimateTotal(messages), Target: c.LimitTokens}
+	report := Report{Started: time.Now(), Before: memory.EstimateTotal(messages), Target: c.LimitTokens}
 	if input.RequestTokens != nil {
 		report.Before = *input.RequestTokens
 	}
@@ -66,7 +65,7 @@ func (c *ZoneCompactor) Compact(ctx context.Context, input agentgo.CompactInput,
 			stats = &report.Active
 		}
 		stats.Messages += len(part.messages)
-		stats.Tokens += agentcontext.EstimateTotal(part.messages)
+		stats.Tokens += memory.EstimateTotal(part.messages)
 	}
 	start := 0
 	for _, part := range parts {
@@ -85,7 +84,7 @@ func (c *ZoneCompactor) Compact(ctx context.Context, input agentgo.CompactInput,
 				if _, err := change.Apply(messages); err != nil {
 					return nil, err
 				}
-				saved := agentcontext.EstimateTotal(messages[change.Start:change.End]) - agentcontext.EstimateTotal(change.Messages)
+				saved := memory.EstimateTotal(messages[change.Start:change.End]) - memory.EstimateTotal(change.Messages)
 				if saved <= 0 {
 					change = nil
 					start = end
@@ -102,18 +101,18 @@ func (c *ZoneCompactor) Compact(ctx context.Context, input agentgo.CompactInput,
 		}
 		start = end
 	}
-	if reason == agentgo.CompactReasonOverflow || (c.Window > 0 && report.Before >= c.Window) {
+	if reason == chat.CompactReasonOverflow || (c.Window > 0 && report.Before >= c.Window) {
 		return nil, fmt.Errorf("%w: protected review context has no reducible history (input=%d window=%d)", ErrBudget, report.Before, c.Window)
 	}
 	return nil, nil
 }
 
-// Supply one real lookahead message as the boundary AgentGo must keep.
-func (c *ZoneCompactor) summarize(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason, start, end int) (*agentgo.HistoryReplacement, error) {
+// Only the eligible zone may be replaced. The prefix builder also keeps preceding anchors.
+func (c *ZoneCompactor) summarize(ctx context.Context, input chat.CompactInput, reason chat.CompactReason, start, end int) (*chat.HistoryReplacement, error) {
 	scope := input
-	scope.Messages = input.Messages[start:min(end+1, len(input.Messages))]
+	scope.Messages = input.Messages[start:end]
 	if build := input.BuildRequest; build != nil {
-		scope.BuildRequest = func(ctx context.Context, prefix []agentgo.AgentMessage) (agentgo.LLMRequest, error) {
+		scope.BuildRequest = func(ctx context.Context, prefix []chat.AgentMessage) (chat.LLMRequest, error) {
 			return build(ctx, input.Messages[:start+len(prefix)])
 		}
 	}
@@ -131,25 +130,25 @@ func (c *ZoneCompactor) summarize(ctx context.Context, input agentgo.CompactInpu
 
 // evictPreload selects the least important reconstructible preload before the
 // first assistant round. Required review material was excluded by partition.
-func evictPreload(messages []agentgo.AgentMessage, offset, deficit int) *agentgo.HistoryReplacement {
-	var change *agentgo.HistoryReplacement
+func evictPreload(messages []chat.AgentMessage, offset, deficit int) *chat.HistoryReplacement {
+	var change *chat.HistoryReplacement
 	var priority int
 	for i, message := range messages {
 		source, ok := message.(interface {
 			Priority() int
-			Compact(float64) (agentgo.AgentMessage, float64)
+			Compact(float64) (chat.AgentMessage, float64)
 		})
 		if !ok || change != nil && source.Priority() >= priority {
 			continue
 		}
-		before := agentcontext.EstimateTokens(message)
-		raw := agentcontext.EstimateTokens(message.Raw())
-		if raw == 0 || message.GetRole() == agentgo.RoleTool || message.HasToolCalls() {
+		before := memory.EstimateTokens(message)
+		raw := memory.EstimateTokens(message.Raw())
+		if raw == 0 || message.GetRole() == chat.RoleTool || message.HasToolCalls() {
 			continue
 		}
 		next, _ := source.Compact(float64(max(0, before-max(1, deficit))) / float64(raw))
-		if next != nil && agentcontext.EstimateTokens(next) < before {
-			change = &agentgo.HistoryReplacement{Start: offset + i, End: offset + i + 1, Messages: []agentgo.AgentMessage{next}}
+		if next != nil && memory.EstimateTokens(next) < before {
+			change = &chat.HistoryReplacement{Start: offset + i, End: offset + i + 1, Messages: []chat.AgentMessage{next}}
 			priority = source.Priority()
 		}
 	}

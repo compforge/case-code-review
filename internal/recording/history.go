@@ -1,5 +1,5 @@
 // Package recording owns Review recording metadata, business artifacts and scope
-// accounting. AgentGo owns local conversation Session files; timeline owns stages.
+// accounting. CCR journals own call bodies; timeline owns stages.
 package recording
 
 import (
@@ -10,9 +10,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/compforge/agentgo"
 	"github.com/compforge/go-stdx/uuid"
+
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/console"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -135,7 +136,7 @@ type TaskRecord struct {
 	ExecutionID     string
 	Type            TaskType
 	RequestNo       int // sequential number within this task type
-	RequestMessages []agentgo.Message
+	RequestMessages []chat.Message
 	// messages sent to LLM
 	Duration     time.Duration
 	Error        string
@@ -390,18 +391,18 @@ func (sh *Review) Finalize(operationErr ...error) {
 
 // AppendTaskRecord starts transient accounting for a call and assigns its
 // request number. The scope retains counters, not requests or responses.
-func (ss *ReviewScope) AppendTaskRecord(taskType TaskType, messages []agentgo.Message) *TaskRecord {
+func (ss *ReviewScope) AppendTaskRecord(taskType TaskType, messages []chat.Message) *TaskRecord {
 	return ss.appendTaskRecord("", taskType, messages)
 }
 
 // AppendExecutionTaskRecord records one model call inside a Harness
 // Execution. Direct auxiliary calls may still use AppendTaskRecord, while all
-// AgentGo loop calls carry the execution identity used by Viewer and eval.
-func (ss *ReviewScope) AppendExecutionTaskRecord(executionID string, taskType TaskType, messages []agentgo.Message) *TaskRecord {
+// PiG loop calls carry the execution identity used by Viewer and eval.
+func (ss *ReviewScope) AppendExecutionTaskRecord(executionID string, taskType TaskType, messages []chat.Message) *TaskRecord {
 	return ss.appendTaskRecord(executionID, taskType, messages)
 }
 
-func (ss *ReviewScope) appendTaskRecord(executionID string, taskType TaskType, messages []agentgo.Message) *TaskRecord {
+func (ss *ReviewScope) appendTaskRecord(executionID string, taskType TaskType, messages []chat.Message) *TaskRecord {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 
@@ -427,18 +428,18 @@ func (ss *ReviewScope) appendTaskRecord(executionID string, taskType TaskType, m
 }
 
 // copyMessages retains the message fields needed for local token estimation.
-func copyMessages(messages []agentgo.Message) []agentgo.Message {
-	return append([]agentgo.Message(nil), messages...)
+func copyMessages(messages []chat.Message) []chat.Message {
+	return append([]chat.Message(nil), messages...)
 }
 
 // SetResponse updates scope counters using reported usage when available and
 // local token estimation otherwise. It does not retain the response.
-func (tr *TaskRecord) SetResponse(resp *agentgo.LLMResponse, duration time.Duration) {
+func (tr *TaskRecord) SetResponse(resp *chat.LLMResponse, duration time.Duration) {
 	tr.setResponse(resp, duration, true)
 }
 
 // SetResult retains reported failure usage without counting partial tool calls.
-func (tr *TaskRecord) SetResult(resp *agentgo.LLMResponse, err error, duration time.Duration) {
+func (tr *TaskRecord) SetResult(resp *chat.LLMResponse, err error, duration time.Duration) {
 	if err == nil {
 		tr.SetResponse(resp, duration)
 		return
@@ -449,7 +450,7 @@ func (tr *TaskRecord) SetResult(resp *agentgo.LLMResponse, err error, duration t
 	tr.SetError(err, duration)
 }
 
-func (tr *TaskRecord) setResponse(resp *agentgo.LLMResponse, duration time.Duration, countTools bool) {
+func (tr *TaskRecord) setResponse(resp *chat.LLMResponse, duration time.Duration, countTools bool) {
 	if resp == nil {
 		tr.SetError(fmt.Errorf("empty response"), duration)
 		return
@@ -459,7 +460,7 @@ func (tr *TaskRecord) setResponse(resp *agentgo.LLMResponse, duration time.Durat
 
 	var promptTokens, completionTokens, reasoningTokens, cacheReadTokens, cacheWriteTokens int
 	if resp.Message.Usage != nil {
-		// Pinned AgentGo excludes cache writes from Input; cache reads are already included.
+		// Transcript usage excludes cache writes from Input; cache reads are already included.
 		promptTokens = resp.Message.Usage.Input + resp.Message.Usage.CacheWrite
 		completionTokens = resp.Message.Usage.Output
 		reasoningTokens = resp.Message.Usage.Reasoning

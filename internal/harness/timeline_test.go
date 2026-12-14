@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -29,13 +29,13 @@ func TestSessionTimelineJoinsConcurrentExecutionsAndRequests(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			reviewCtx, finish := recording.Begin(ctx, "review.unit", operation.Attribute{Key: "unit_id", Value: fmt.Sprint(i)})
-			client := &scriptedClient{responses: []*agentgo.LLMResponse{
+			client := &scriptedClient{responses: []*chat.LLMResponse{
 				toolCallResponseID("same-call", "inspect", `{}`, nil),
 				toolCallResponseID("same-done", "task_done", `{}`, nil),
 			}}
 			result, err := runExecution(reviewCtx, ExecutionSpec{
 				ChatModel: client, Session: history, Scope: recording.Scope{ID: fmt.Sprint(i), Kind: "unit"},
-				Messages: []agentgo.AgentMessage{msg.Text("user", "review")},
+				Messages: []chat.AgentMessage{msg.Text("user", "review")},
 				ToolDefs: []llm.ToolDef{toolDef("inspect"), toolDef("task_done")}, MaxTurns: 2,
 				ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
 					if request.Tool.Name() != "inspect" {
@@ -119,10 +119,10 @@ func TestExecutionTimelineUsesSourceTimeAndLeavesMissingEndIncomplete(t *testing
 	ctx, root := telemetry.BeginOperation(operation.NewContext(context.Background(), operation.Ref{ReviewID: id}), "execution", operation.WithID("exec"))
 	r := &executionOperations{ctx: ctx, reviewID: id, id: "exec", runID: "exec", root: root, stages: map[operation.ID]operation.Handle{}, parents: map[string]operation.ID{}}
 	start := time.Now().Add(-time.Second)
-	r.observe(agentgo.Event{Type: agentgo.EventTurnStart, TurnIndex: 1, Timestamp: start})
-	execution := agentgo.Execution{ID: "model-1", Kind: agentgo.ExecutionKindModel, TurnIndex: 1, Attempt: 1}
-	r.observe(agentgo.Event{Type: agentgo.EventModelExecStart, Execution: &execution, Timestamp: start})
-	r.observe(agentgo.Event{Type: agentgo.EventModelExecEnd, Execution: &execution, Timestamp: start.Add(20 * time.Millisecond)})
+	r.observe(chat.Event{Type: chat.EventTurnStart, TurnIndex: 1, Timestamp: start})
+	execution := chat.Execution{ID: "model-1", Kind: chat.ExecutionKindModel, TurnIndex: 1, Attempt: 1}
+	r.observe(chat.Event{Type: chat.EventModelExecStart, Execution: &execution, Timestamp: start})
+	r.observe(chat.Event{Type: chat.EventModelExecEnd, Execution: &execution, Timestamp: start.Add(20 * time.Millisecond)})
 	r.finish(ExecutionResult{State: OutcomeCompleted}, nil)
 	snapshot, err := operation.Read(id)
 	if err != nil {

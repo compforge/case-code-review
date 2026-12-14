@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -22,14 +22,14 @@ func TestExecutionPersistsOneLifecycleAcrossModelAndToolRecords(t *testing.T) {
 
 	history := recording.New(filepath.Join(home, "repo"), "main", "review-model", recording.SessionOptions{})
 	scope := recording.Scope{ID: "unit-1", Kind: "unit", Type: "func", Paths: []string{"a.go"}}
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("comment-1", "code_comment", `{"path":"a.go"}`, nil),
 		toolCallResponseID("done-1", "task_done", `{}`, nil),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review this unit")},
 		ToolDefs:  []llm.ToolDef{toolDef("code_comment"), toolDef("task_done")},
 		ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
 			if request.Tool.Name() != "code_comment" {
@@ -128,10 +128,10 @@ func TestContextCompactionEventForwardsToUI(t *testing.T) {
 	scope := recording.Scope{ID: "unit-compact", Kind: "unit", Type: "func", Paths: []string{"a.go"}}
 	recorder := newExecutionRecorder(ExecutionSpec{Session: history, Scope: scope, TaskType: recording.MainTask}, "exec-compact")
 	var emitted ExecutionEvent
-	emitExecutionEvent(EventSinkFunc(func(event ExecutionEvent) { emitted = event }), recorder, agentgo.Event{
-		Type: agentgo.EventContextCompacted,
-		Compaction: &agentgo.CompactionInfo{
-			Reason: agentgo.CompactReasonThreshold, Committed: true,
+	emitExecutionEvent(EventSinkFunc(func(event ExecutionEvent) { emitted = event }), recorder, chat.Event{
+		Type: chat.EventContextCompacted,
+		Compaction: &chat.CompactionInfo{
+			Reason: chat.CompactReasonThreshold, Committed: true,
 			TokensBefore: 1000, TokensAfter: 600,
 			MessagesBefore: 8, MessagesAfter: 5, Summarized: true,
 		},

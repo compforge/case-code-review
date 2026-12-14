@@ -3,21 +3,21 @@ package llm
 import (
 	"context"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // observeStream forwards provider progress unchanged and observes one terminal
 // outcome. sourceEnded distinguishes provider completion from caller cancellation;
 // a canceled router may still report its admitted attempt's usage later.
-func observeStream(ctx context.Context, source <-chan agentgo.StreamEvent, finish func(agentgo.Message, error, bool) (agentgo.Message, error)) <-chan agentgo.StreamEvent {
-	output := make(chan agentgo.StreamEvent, 1)
+func observeStream(ctx context.Context, source <-chan chat.StreamEvent, finish func(chat.Message, error, bool) (chat.Message, error)) <-chan chat.StreamEvent {
+	output := make(chan chat.StreamEvent, 1)
 	go func() {
 		defer close(output)
-		var partial agentgo.Message
-		terminal := func(event agentgo.StreamEvent, sourceEnded bool) {
+		var partial chat.Message
+		terminal := func(event chat.StreamEvent, sourceEnded bool) {
 			event.Message, event.Err = finish(event.Message, event.Err, sourceEnded)
 			if event.Err != nil {
-				event.Type = agentgo.StreamEventError
+				event.Type = chat.StreamEventError
 			}
 			select {
 			case output <- event:
@@ -27,20 +27,20 @@ func observeStream(ctx context.Context, source <-chan agentgo.StreamEvent, finis
 		for {
 			select {
 			case <-ctx.Done():
-				terminal(agentgo.StreamEvent{Type: agentgo.StreamEventError, Message: partial, Err: ctx.Err()}, false)
+				terminal(chat.StreamEvent{Type: chat.StreamEventError, Message: partial, Err: ctx.Err()}, false)
 				return
 			case event, ok := <-source:
 				if !ok {
-					terminal(agentgo.StreamEvent{Type: agentgo.StreamEventError, Message: partial, Err: &agentgo.PartialStreamError{Partial: partial}}, true)
+					terminal(chat.StreamEvent{Type: chat.StreamEventError, Message: partial, Err: &chat.PartialStreamError{Partial: partial}}, true)
 					return
 				}
 				if event.Message.Role != "" || len(event.Message.Content) > 0 || event.Message.Usage != nil {
 					partial = event.Message
 				}
-				if event.Type == agentgo.StreamEventDone || event.Type == agentgo.StreamEventError {
+				if event.Type == chat.StreamEventDone || event.Type == chat.StreamEventError {
 					event.Message = partial
-					if event.Type == agentgo.StreamEventError && event.Err == nil {
-						event.Err = &agentgo.PartialStreamError{Partial: partial}
+					if event.Type == chat.StreamEventError && event.Err == nil {
+						event.Err = &chat.PartialStreamError{Partial: partial}
 					}
 					terminal(event, true)
 					return
@@ -48,7 +48,7 @@ func observeStream(ctx context.Context, source <-chan agentgo.StreamEvent, finis
 				select {
 				case output <- event:
 				case <-ctx.Done():
-					terminal(agentgo.StreamEvent{Type: agentgo.StreamEventError, Message: partial, Err: ctx.Err()}, false)
+					terminal(chat.StreamEvent{Type: chat.StreamEventError, Message: partial, Err: ctx.Err()}, false)
 					return
 				}
 			}

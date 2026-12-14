@@ -107,7 +107,7 @@ def _loop_records(path: Path, stages: dict, gaps: list[str]) -> list[dict]:
             gaps.append(f"{path.name}:{number}: invalid Session envelope")
             break
         session_id = record["session_id"]
-        if number == 1 and (record.get("type") != "session_start" or data.get("version") != 1):
+        if number == 1 and (record.get("type") != "session_start" or data.get("version") != 2):
             gaps.append(f"{path.name}: unsupported Session version")
             break
         execution = record.get("execution") or {}

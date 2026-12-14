@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
@@ -82,19 +82,19 @@ func (r *SearchResult) FromLLM(result LLMToolResult) bool {
 	return true
 }
 
-func (r SearchResult) renderCurrent() agentgo.Message {
+func (r SearchResult) renderCurrent() chat.Message {
 	text := r.render(r.representation)
 	if r.Label != "" {
 		text = r.Label + ":\n" + text
 	}
 	if r.ToolCallID != "" {
-		return agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}, Metadata: map[string]any{"tool_call_id": r.ToolCallID}}
+		return chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(text)}, Metadata: map[string]any{"tool_call_id": r.ToolCallID}}
 	}
-	return agentgo.Message{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}}
+	return chat.Message{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock(text)}}
 }
 
-func (r SearchResult) GetRole() agentgo.Role { return domainRole(r.renderCurrent()) }
-func (r SearchResult) Raw() agentgo.AgentMessage {
+func (r SearchResult) GetRole() chat.Role { return domainRole(r.renderCurrent()) }
+func (r SearchResult) Raw() chat.AgentMessage {
 	raw := r
 	raw.Paths = append([]string(nil), r.Paths...)
 	raw.representation = searchFull
@@ -103,7 +103,7 @@ func (r SearchResult) Raw() agentgo.AgentMessage {
 func (r SearchResult) TextContent() string     { return domainText(r.renderCurrent()) }
 func (r SearchResult) ThinkingContent() string { return "" }
 func (r SearchResult) HasToolCalls() bool      { return domainHasToolCalls(r.renderCurrent()) }
-func (r SearchResult) ToMessage() (agentgo.Message, bool) {
+func (r SearchResult) ToMessage() (chat.Message, bool) {
 	return domainToMessage(r.renderCurrent(), r.ToolName(), r.GetTimestamp())
 }
 
@@ -141,10 +141,10 @@ func (r *SearchResult) ConfigurePresentation(label string, priority int) *Search
 	return r
 }
 
-func (r SearchResult) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (r SearchResult) Compact(expect float64) (chat.AgentMessage, float64) {
 	next := r
 	next.Paths = append([]string(nil), r.Paths...)
-	next.representation, expect = compactRepresentation(expect, r.representation, searchReference, func(representation searchRepresentation) agentgo.Message {
+	next.representation, expect = compactRepresentation(expect, r.representation, searchReference, func(representation searchRepresentation) chat.Message {
 		view := next
 		view.representation = representation
 		return view.renderCurrent()
@@ -239,12 +239,12 @@ func (d *Diff) FromLLM(result LLMToolResult) bool {
 	return true
 }
 
-func (d Diff) renderCurrent() agentgo.Message {
+func (d Diff) renderCurrent() chat.Message {
 	return d.render(d.representation)
 }
 
-func (d Diff) GetRole() agentgo.Role { return domainRole(d.renderCurrent()) }
-func (d Diff) Raw() agentgo.AgentMessage {
+func (d Diff) GetRole() chat.Role { return domainRole(d.renderCurrent()) }
+func (d Diff) Raw() chat.AgentMessage {
 	raw := d
 	raw.Paths = append([]string(nil), d.Paths...)
 	raw.representation = diffFull
@@ -253,11 +253,11 @@ func (d Diff) Raw() agentgo.AgentMessage {
 func (d Diff) TextContent() string     { return domainText(d.renderCurrent()) }
 func (d Diff) ThinkingContent() string { return "" }
 func (d Diff) HasToolCalls() bool      { return domainHasToolCalls(d.renderCurrent()) }
-func (d Diff) ToMessage() (agentgo.Message, bool) {
+func (d Diff) ToMessage() (chat.Message, bool) {
 	return domainToMessage(d.renderCurrent(), d.ToolName(), d.GetTimestamp())
 }
 
-func (d Diff) render(representation diffRepresentation) agentgo.Message {
+func (d Diff) render(representation diffRepresentation) chat.Message {
 	text := d.Content
 	switch representation {
 	case diffAnchors:
@@ -280,9 +280,9 @@ func (d Diff) render(representation diffRepresentation) agentgo.Message {
 		text = d.Label + ":\n" + text
 	}
 	if d.ToolCallID != "" {
-		return agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}, Metadata: map[string]any{"tool_call_id": d.ToolCallID}}
+		return chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(text)}, Metadata: map[string]any{"tool_call_id": d.ToolCallID}}
 	}
-	return agentgo.Message{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}}
+	return chat.Message{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock(text)}}
 }
 
 func (d Diff) ToolName() string { return FileReadDiffToolName }
@@ -299,7 +299,7 @@ func (d *Diff) ConfigurePresentation(label string, priority int) *Diff {
 	return d
 }
 
-func (d Diff) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (d Diff) Compact(expect float64) (chat.AgentMessage, float64) {
 	next := d
 	next.Paths = append([]string(nil), d.Paths...)
 	next.representation, expect = compactRepresentation(expect, d.representation, diffReference, next.render)
@@ -321,33 +321,33 @@ func (r *ToolReceipt) FromLLM(result LLMToolResult) bool {
 	return true
 }
 
-func (r ToolReceipt) renderCurrent() agentgo.Message {
-	return agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(r.Content)}, Metadata: map[string]any{"tool_call_id": r.ToolCallID}}
+func (r ToolReceipt) renderCurrent() chat.Message {
+	return chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(r.Content)}, Metadata: map[string]any{"tool_call_id": r.ToolCallID}}
 }
 
-func (r ToolReceipt) GetRole() agentgo.Role     { return domainRole(r.renderCurrent()) }
-func (r ToolReceipt) Raw() agentgo.AgentMessage { return r }
-func (r ToolReceipt) TextContent() string       { return domainText(r.renderCurrent()) }
-func (r ToolReceipt) ThinkingContent() string   { return "" }
-func (r ToolReceipt) HasToolCalls() bool        { return domainHasToolCalls(r.renderCurrent()) }
-func (r ToolReceipt) ToMessage() (agentgo.Message, bool) {
+func (r ToolReceipt) GetRole() chat.Role      { return domainRole(r.renderCurrent()) }
+func (r ToolReceipt) Raw() chat.AgentMessage  { return r }
+func (r ToolReceipt) TextContent() string     { return domainText(r.renderCurrent()) }
+func (r ToolReceipt) ThinkingContent() string { return "" }
+func (r ToolReceipt) HasToolCalls() bool      { return domainHasToolCalls(r.renderCurrent()) }
+func (r ToolReceipt) ToMessage() (chat.Message, bool) {
 	return domainToMessage(r.renderCurrent(), r.ToolName(), r.GetTimestamp())
 }
-func (r ToolReceipt) Compact(float64) (agentgo.AgentMessage, float64) { return r, 1 }
+func (r ToolReceipt) Compact(float64) (chat.AgentMessage, float64) { return r, 1 }
 
 func (r ToolReceipt) ToolName() string { return r.Tool }
 
 func (r ToolReceipt) Priority() int { return 0 }
 
 type llmDecoder interface {
-	agentgo.AgentMessage
+	chat.AgentMessage
 	FromLLM(LLMToolResult) bool
 }
 
 // FromLLM restores one wire tool result to the first matching message type.
 // The dispatcher contains no message-specific parsing; each decoder sits next
 // to that type's renderCurrent so the two directions evolve together.
-func FromLLM(result LLMToolResult) agentgo.AgentMessage {
+func FromLLM(result LLMToolResult) chat.AgentMessage {
 	decoders := []llmDecoder{&FileBatch{}, &File{}, &SearchBatch{}, &SearchResult{}, &Diff{}}
 	for _, decoder := range decoders {
 		if decoder.FromLLM(result) {

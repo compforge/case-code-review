@@ -9,30 +9,29 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
 )
 
-func (e *Execution) newModelExecutor(timing *executionOperations, observe func(agentgo.Event)) *agentgo.ModelExecutor {
-	return agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{
-		Middlewares: []agentgo.ModelMiddleware{timing.model, e.modelMiddleware(), e.recordModel(), llm.ModelRequestMiddleware},
+func (e *Execution) newModelExecutor(timing *executionOperations, observe func(chat.Event)) *chat.ModelExecutor {
+	return chat.NewModelExecutor(chat.ModelExecutorConfig{
+		Middlewares: []chat.ModelMiddleware{timing.model, e.modelMiddleware(), e.recordModel(), llm.ModelRequestMiddleware},
 		OnEvent:     observe,
 	})
 }
 
-func (e *Execution) observeModelRequest(event agentgo.Event) {
-	if event.Type == agentgo.EventModelRequest && event.Execution.ParentID == "" {
+func (e *Execution) observeModelRequest(event chat.Event) {
+	if event.Type == chat.EventModelRequest && event.Execution.ParentID == "" {
 		e.contextManager.observeRequest(*event.Execution)
 	}
 }
 
-// recordModel applies CCR call policy inside the shared AgentGo executor.
-// Provider streaming, request snapshots and execution lifecycle belong to AgentGo.
-func (e *Execution) recordModel() agentgo.ModelMiddleware {
-	return func(ctx context.Context, call agentgo.ModelExecution, next agentgo.ModelExecuteFunc) (agentgo.ModelResult, error) {
+// recordModel applies review budgets and attribution to conversation and summary calls.
+func (e *Execution) recordModel() chat.ModelMiddleware {
+	return func(ctx context.Context, call chat.ModelExecution, next chat.ModelExecuteFunc) (chat.ModelResult, error) {
 		conversation := call.ParentID == ""
 		taskType := e.spec.TaskType
 		if !conversation {
@@ -43,10 +42,10 @@ func (e *Execution) recordModel() agentgo.ModelMiddleware {
 		}
 		started := time.Now()
 		result, err := next(ctx, call)
-		if errors.Is(err, agentgo.ErrContextBudgetExceeded) {
+		if errors.Is(err, chat.ErrContextBudgetExceeded) {
 			return result, err
 		}
-		response := &agentgo.LLMResponse{Message: result.Message}
+		response := &chat.LLMResponse{Message: result.Message}
 		duration := time.Since(started)
 		if record := e.recorder.beginModel(taskType, call.Request.Messages); record != nil {
 			record.SetResult(response, err, duration)
@@ -64,12 +63,12 @@ func (e *Execution) recordModel() agentgo.ModelMiddleware {
 }
 
 // normalizeResponse preserves provider content and repairs only lossless tool argument drift.
-func normalizeResponse(response *agentgo.LLMResponse, tools []agentgo.ToolSpec) (agentgo.Message, error) {
+func normalizeResponse(response *chat.LLMResponse, tools []chat.ToolSpec) (chat.Message, error) {
 	if response == nil {
-		return agentgo.Message{}, fmt.Errorf("harness: model returned no response")
+		return chat.Message{}, fmt.Errorf("harness: model returned no response")
 	}
 	message := response.Message
-	message.Content = append([]agentgo.ContentBlock(nil), message.Content...)
+	message.Content = append([]chat.ContentBlock(nil), message.Content...)
 	for i := range message.Content {
 		b := &message.Content[i]
 		if b.ToolCall != nil {
@@ -81,7 +80,7 @@ func normalizeResponse(response *agentgo.LLMResponse, tools []agentgo.ToolSpec) 
 	return message, nil
 }
 
-// canonicalToolArguments repairs only lossless schema drift before AgentGo
+// canonicalToolArguments repairs only lossless schema drift before PiG
 // validates the call. Empty, malformed, or semantically incomplete arguments
 // remain errors for the model to correct on its next turn.
 func canonicalToolArguments(name string, raw json.RawMessage, parameters map[string]any) json.RawMessage {
@@ -140,7 +139,7 @@ func sharesDeclaredProperty(args, properties map[string]any) bool {
 	return false
 }
 
-func toolParameters(tools []agentgo.ToolSpec, name string) map[string]any {
+func toolParameters(tools []chat.ToolSpec, name string) map[string]any {
 	for _, spec := range tools {
 		if spec.Name == name {
 			parameters, _ := spec.Parameters.(map[string]any)

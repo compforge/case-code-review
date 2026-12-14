@@ -5,10 +5,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/compforge/agentgo/codec"
-	agentsession "github.com/compforge/agentgo/session"
 	"github.com/compforge/go-stdx/uuid"
+
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 // OpenLoop opens a local conversation. Continuations reuse the same file; a

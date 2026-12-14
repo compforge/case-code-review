@@ -8,9 +8,10 @@ import (
 	"strings"
 
 	"github.com/compforge/agent-ledger/go/observation"
-	"github.com/compforge/agentgo/codec"
+
 	"github.com/qiankunli/case-code-review/internal/console"
 	"github.com/qiankunli/case-code-review/internal/recording"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 func handleJob(w http.ResponseWriter, r *http.Request, root, repo, review string, options ...codec.Option) {

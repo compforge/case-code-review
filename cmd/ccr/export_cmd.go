@@ -1,6 +1,6 @@
 package main
 
-// ccr export projects native AgentGo Sessions into ATIF. A Review links R1
+// ccr export projects native PiG Sessions into ATIF. A Review links R1
 // Sessions and R2 Lane Sessions through JobView; it is not an agent Session.
 
 import (

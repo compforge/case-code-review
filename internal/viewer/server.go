@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo/codec"
 	"github.com/qiankunli/case-code-review/internal/console"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 //go:embed templates/*.html static/*

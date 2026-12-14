@@ -12,7 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness"
@@ -22,12 +22,12 @@ import (
 	"github.com/qiankunli/case-code-review/internal/unit/change"
 )
 
-type timedReviewClient func(context.Context, agentgo.LLMRequest) (*agentgo.LLMResponse, error)
+type timedReviewClient func(context.Context, chat.LLMRequest) (*chat.LLMResponse, error)
 
-func (f timedReviewClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
-	config := agentgo.ResolveCallConfig(
+func (f timedReviewClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+	config := chat.ResolveCallConfig(
 		opts)
-	req := agentgo.LLMRequest{Messages: messages, Tools: tools, Config: &config}
+	req := chat.LLMRequest{Messages: messages, Tools: tools, Config: &config}
 
 	return f(ctx, req)
 }
@@ -40,30 +40,30 @@ func waitReview(ctx context.Context, delay time.Duration) error {
 		return ctx.Err()
 	}
 }
-func reviewText(text string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}, StopReason: agentgo.StopReasonStop}}
+func reviewText(text string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(text)}, StopReason: chat.StopReasonStop}}
 }
-func reviewCall(id, name string, arguments any) *agentgo.LLMResponse {
+func reviewCall(id, name string, arguments any) *chat.LLMResponse {
 	data, _ := json.Marshal(arguments)
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: id,
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{ID: id,
 		Name: name,
 		Args: json.RawMessage(string(data))}),
-	), StopReason: agentgo.StopReasonToolUse}}
+	), StopReason: chat.StopReasonToolUse}}
 }
-func suspicion(id string) *agentgo.LLMResponse {
+func suspicion(id string) *chat.LLMResponse {
 	return reviewCall(id, "submit_hypothesis", map[string]any{
 		"path": "a.go", "existing_code": "_ = 0", "content": id,
 		"trigger": id, "impact": id, "change_attribution": "changed assignment",
 		"evidence": []string{"a.go:4"}, "uncertainty": "verify caller", "category": "bug", "severity": "high",
 	})
 }
-func confirmed() *agentgo.LLMResponse {
+func confirmed() *chat.LLMResponse {
 	return reviewCall("assessment", "submit_assessment", map[string]any{
 		"support": "supported", "severity": "medium", "attribution": "caused", "value": "actionable", "novelty": "new",
 		"reason": "Unit diff proves the changed assignment", "evidence": []string{"a.go:4"},
 	})
 }
-func timeoutRunner(t *testing.T, client agentgo.ChatModel) (*Runner, *recording.Review) {
+func timeoutRunner(t *testing.T, client chat.ChatModel) (*Runner, *recording.Review) {
 	t.Helper()
 	repo := t.TempDir()
 	history := recording.New(repo, "main", "test", recording.SessionOptions{})
@@ -103,7 +103,7 @@ func timeoutTranscript(t *testing.T, history *recording.Review) []map[string]any
 func TestUnitTimeoutLetsReview2UseUnusedDiscoveryTime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var r1Calls atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			if req.Messages[0].TextContent() == "R2" {
 				if err := waitReview(ctx, 4*time.Minute); err != nil {
 					return nil, err
@@ -174,7 +174,7 @@ func TestUnitTimeoutLetsReview2UseUnusedDiscoveryTime(t *testing.T) {
 func TestExplorationDeadlineRetainsAssessmentAndMarksRemainingReviewIncomplete(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var r1Calls, r2Calls atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			if req.Messages[0].TextContent() == "R2" {
 				delay := 2 * time.Minute
 				if r2Calls.Add(1) > 1 {
@@ -246,7 +246,7 @@ func TestUnitTimeoutIncludesPlanAndBoundsWrapUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
 		var reminders atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			n := calls.Add(1)
 			if n == 1 {
 				if err := waitReview(ctx, 6*time.Minute); err != nil {
@@ -283,7 +283,7 @@ func TestReview1SlotReleasedWhileReview2StillRuns(t *testing.T) {
 		var r1Calls atomic.Int32
 		r2Started := make(chan struct{})
 		secondUnit := make(chan struct{})
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			if req.Messages[0].TextContent() == "R2" {
 				close(r2Started)
 				<-secondUnit
@@ -313,7 +313,7 @@ func TestReview1SlotReleasedWhileReview2StillRuns(t *testing.T) {
 func TestAsyncHypothesisResolutionStaysInsideUnitLifecycle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var r1Calls atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			if req.Messages[0].TextContent() == "R2" {
 				if err := waitReview(ctx, 4*time.Minute); err != nil {
 					return nil, err
@@ -352,7 +352,7 @@ func TestAsyncHypothesisResolutionStaysInsideUnitLifecycle(t *testing.T) {
 func TestWaitingUnitStartsItsOwnClockAfterDiscoverySlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, _ agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, _ chat.LLMRequest) (*chat.LLMResponse, error) {
 			deadline, ok := ctx.Deadline()
 			// Each newly admitted Unit receives its own 5m55.81s exploration
 			// interval (70% of 9m58s, then 85% exploration).
@@ -382,7 +382,7 @@ func TestWaitingUnitStartsItsOwnClockAfterDiscoverySlot(t *testing.T) {
 func TestUnitTimeoutDoesNotWaitForAnotherUnitsResolutionWorker(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var r1Calls atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			if req.Messages[0].TextContent() == "R2" {
 				return confirmed(), nil
 			}
@@ -426,7 +426,7 @@ func TestUnitTimeoutDoesNotWaitForAnotherUnitsResolutionWorker(t *testing.T) {
 
 // +case:id=unit_failure_reported_once,desc=`R1 returns a provider error`,expect=`the pipeline emits exactly one unit_incomplete with the original reason and retains failure status`
 func TestUnitFailureReportedOnce(t *testing.T) {
-	client := timedReviewClient(func(context.Context, agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+	client := timedReviewClient(func(context.Context, chat.LLMRequest) (*chat.LLMResponse, error) {
 		return nil, errors.New("provider unavailable")
 	})
 	a, history := timeoutRunner(t, client)
@@ -450,7 +450,7 @@ func TestUnitFailureReportedOnce(t *testing.T) {
 func TestReview1ExplorationTimeoutCompletesWithoutWarning(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
-		client := timedReviewClient(func(ctx context.Context, req agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+		client := timedReviewClient(func(ctx context.Context, req chat.LLMRequest) (*chat.LLMResponse, error) {
 			if calls.Add(1) == 1 {
 				<-ctx.Done()
 				return nil, ctx.Err()
@@ -493,6 +493,6 @@ func TestReview1ExplorationTimeoutCompletesWithoutWarning(t *testing.T) {
 }
 
 func (f timedReviewClient) SupportsTools() bool { return true }
-func (f timedReviewClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
+func (f timedReviewClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return f.Generate(ctx, messages, tools, opts...) })
 }

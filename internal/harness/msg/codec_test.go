@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestSessionCodecPreservesDomainMessages(t *testing.T) {
@@ -13,7 +13,7 @@ func TestSessionCodecPreservesDomainMessages(t *testing.T) {
 	file.Outline = "package a"
 	file.representation = fileOutline
 	search := &SearchResult{messageMeta: newMessageMeta(), Tool: "find_files", Query: "*.go", Paths: []string{"a.go"}, Content: "a.go", representation: searchReference}
-	messages := []agentgo.AgentMessage{
+	messages := []chat.AgentMessage{
 		FixedText("user", "review"), file,
 		&FileBatch{messageMeta: newMessageMeta(), items: []fileBatchItem{{file: file}, {raw: "not found"}}, tool: "read_files", toolCallID: "read-1", representation: fileBatchOutline},
 		search, &SearchBatch{messageMeta: newMessageMeta(), items: []searchBatchItem{{result: search}, {raw: "no matches"}}, sharedSource: "unit", toolCallID: "search-1", representation: searchBatchReference},
@@ -24,10 +24,10 @@ func TestSessionCodecPreservesDomainMessages(t *testing.T) {
 	}
 	// Raw and Compact are the concrete values committed by the loop, not
 	// necessarily the pointer type returned by the message constructor.
-	for _, message := range append([]agentgo.AgentMessage(nil), messages...) {
+	for _, message := range append([]chat.AgentMessage(nil), messages...) {
 		messages = append(messages, message.Raw())
 		if compactable, ok := message.(interface {
-			Compact(float64) (agentgo.AgentMessage, float64)
+			Compact(float64) (chat.AgentMessage, float64)
 		}); ok {
 			compacted, _ := compactable.Compact(0.1)
 			messages = append(messages, compacted)
@@ -43,7 +43,7 @@ func TestSessionCodecPreservesDomainMessages(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var restored agentgo.AgentMessage
+			var restored chat.AgentMessage
 			if err = codec.Unmarshal(raw, &restored); err != nil {
 				t.Fatal(err)
 			}
@@ -54,8 +54,8 @@ func TestSessionCodecPreservesDomainMessages(t *testing.T) {
 	}
 }
 
-func contextItems(m agentgo.AgentMessage) []agentgo.ContextItem {
-	if described, ok := m.(interface{ ContextItems() []agentgo.ContextItem }); ok {
+func contextItems(m chat.AgentMessage) []chat.ContextItem {
+	if described, ok := m.(interface{ ContextItems() []chat.ContextItem }); ok {
 		return described.ContextItems()
 	}
 	return nil

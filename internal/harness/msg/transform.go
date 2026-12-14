@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 type sourceLine struct {
@@ -21,7 +21,7 @@ type sourceLine struct {
 // earlier owner cannot leave later messages pointing at absent evidence.
 // CCR fixes the review snapshot for an execution; snapshot/ref and exact line
 // text additionally prevent current/base or changed-content reuse.
-func TransformSource(input agentgo.ProjectInput) []agentgo.AgentMessage {
+func TransformSource(input chat.ProjectInput) []chat.AgentMessage {
 	artifacts := Artifacts(input.Messages)
 	if input.Artifacts != nil {
 		artifacts = input.Artifacts.ListArtifacts()
@@ -29,9 +29,9 @@ func TransformSource(input agentgo.ProjectInput) []agentgo.AgentMessage {
 	return ProjectSource(input.Messages, artifacts)
 }
 
-func ProjectSource(messages []agentgo.AgentMessage, artifacts []agentgo.Artifact) []agentgo.AgentMessage {
+func ProjectSource(messages []chat.AgentMessage, artifacts []chat.Artifact) []chat.AgentMessage {
 	registered := registeredSource(artifacts)
-	out := append([]agentgo.AgentMessage(nil), messages...)
+	out := append([]chat.AgentMessage(nil), messages...)
 	seen := make(map[sourceLine]string)
 	for i, message := range out {
 		// Rebuild derived references on each pass; keep independently compacted
@@ -107,7 +107,7 @@ func ProjectSource(messages []agentgo.AgentMessage, artifacts []agentgo.Artifact
 				next = tool.AppendCodeSearchSource(queries, shared.String())
 			}
 		}
-		if message.GetRole() == agentgo.RoleTool && len(next) > tool.MaxResultBytes {
+		if message.GetRole() == chat.RoleTool && len(next) > tool.MaxResultBytes {
 			next = text
 		}
 		if next != text {

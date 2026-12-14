@@ -1,16 +1,15 @@
 package runner
 
 import (
-	"context"
-	"errors"
-	"github.com/qiankunli/case-code-review/internal/harness/msg"
-	"github.com/qiankunli/case-code-review/internal/unit"
 	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
+
+	"github.com/qiankunli/case-code-review/internal/harness/msg"
+	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
 func TestClueMessageProjectionRetainsProvenanceAndRebuildsCoverage(t *testing.T) {
@@ -19,13 +18,13 @@ func TestClueMessageProjectionRetainsProvenanceAndRebuildsCoverage(t *testing.T)
 	second := newDocClueMessage("other.go::Run", "", "used type docstring", text)
 	before := newDocClueMessage("caller.go::Run", "base", "before change", text)
 	changed := newDocClueMessage("caller.go::Run", "", "changed docstring", text+"Different guarantee.")
-	input := []agentgo.AgentMessage{first, second, before, changed}
-	withClueManager(t, input, func(manager agentgo.ArtifactManager) {
+	input := []chat.AgentMessage{first, second, before, changed}
+	withClueManager(t, input, func(manager chat.ArtifactManager) {
 		if len(manager.ListArtifacts()) != 2 {
 			t.Fatalf("document identity: %d", len(manager.ListArtifacts()))
 		}
-		project := func(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
-			return msg.TransformMaterials(agentgo.ProjectInput{Messages: messages, Artifacts: manager})
+		project := func(messages []chat.AgentMessage) []chat.AgentMessage {
+			return msg.TransformMaterials(chat.ProjectInput{Messages: messages, Artifacts: manager})
 		}
 		view := project(input)
 		if strings.Contains(view[1].TextContent(), text) || !strings.Contains(view[1].TextContent(), "other.go::Run") || !strings.Contains(view[1].TextContent(), "used type docstring") {
@@ -47,7 +46,7 @@ func TestClueMessageProjectionRetainsProvenanceAndRebuildsCoverage(t *testing.T)
 		if ratio >= 1 {
 			t.Fatal("document cannot be compacted independently")
 		}
-		restored := project([]agentgo.AgentMessage{compacted, view[1]})
+		restored := project([]chat.AgentMessage{compacted, view[1]})
 		if !strings.Contains(restored[1].TextContent(), text) {
 			t.Fatal("compaction left a dangling document reference")
 		}
@@ -65,15 +64,15 @@ func TestClueMessageProjectionRetainsProvenanceAndRebuildsCoverage(t *testing.T)
 
 func TestClueMessageCodecAndShortProjection(t *testing.T) {
 	original := ClueArtifact{ClueKind: unit.ClueDoc, Text: "brief"}
-	c, err := agentgo.NewCodec(codec.Type[ClueArtifact]("ccr.clue.v1"))
+	c, err := chat.NewCodec(codec.Type[ClueArtifact]("ccr.clue.v1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	data, err := c.Marshal(agentgo.AgentState{Artifacts: []agentgo.Artifact{original}})
+	data, err := c.Marshal(chat.AgentState{Artifacts: []chat.Artifact{original}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded agentgo.AgentState
+	var decoded chat.AgentState
 	if err := c.Unmarshal(data, &decoded); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +80,7 @@ func TestClueMessageCodecAndShortProjection(t *testing.T) {
 		t.Fatal("codec changed document identity")
 	}
 	a, b := newDocClueMessage("a", "", "", "ok"), newDocClueMessage("b", "", "", "ok")
-	view := msg.TransformMaterials(agentgo.ProjectInput{Messages: []agentgo.AgentMessage{a, b}})
+	view := msg.TransformMaterials(chat.ProjectInput{Messages: []chat.AgentMessage{a, b}})
 	if len(view[1].TextContent()) > len(b.TextContent()) {
 		t.Fatal("reference expanded a short document")
 	}
@@ -93,24 +92,16 @@ func newDocClueMessage(ref, snapshot, label, text string) *ClueMessage {
 	return m
 }
 
-func withClueManager(t *testing.T, messages []agentgo.AgentMessage, check func(agentgo.ArtifactManager)) {
+func withClueManager(t *testing.T, messages []chat.AgentMessage, check func(chat.ArtifactManager)) {
 	t.Helper()
-	stop := errors.New("initialization-only test")
-	agent := agentgo.NewAgent(agentgo.WithBeforeRun(func(_ context.Context, run agentgo.BeforeRunContext) error {
-		if err := msg.RegisterArtifacts(run.Artifacts, messages); err != nil {
-			return err
-		}
-		check(run.Artifacts)
-		return stop
-	}))
-	if err := agent.Prompt(t.Context(), "test"); !errors.Is(err, stop) {
-		t.Fatal(err)
-	}
+	manager := msg.NewMaterialSet(nil)
+	manager.Observe(messages)
+	check(manager)
 }
 
 func TestClueMessageRetainsKindAndDomainPolicy(t *testing.T) {
 	body := strings.Repeat("Preserve this evidence and its constraints. ", 20)
-	var input []agentgo.AgentMessage
+	var input []chat.AgentMessage
 	for _, kind := range []unit.ClueKind{unit.ClueDoc, unit.ClueSpec, unit.ClueRule, unit.ClueProject, unit.ClueLink} {
 		clue := unit.Clue{Kind: kind, Relation: unit.RelCallee, Ref: "a.go::Run", Snapshot: "base", Text: body}
 		message := NewClueMessage(clue)
@@ -127,11 +118,11 @@ func TestClueMessageRetainsKindAndDomainPolicy(t *testing.T) {
 		}
 		input = append(input, message)
 	}
-	withClueManager(t, input, func(manager agentgo.ArtifactManager) {
+	withClueManager(t, input, func(manager chat.ArtifactManager) {
 		if len(manager.ListArtifacts()) != len(input) {
 			t.Fatal("artifact identity conflated different clue kinds")
 		}
-		view := msg.TransformMaterials(agentgo.ProjectInput{Messages: input, Artifacts: manager})
+		view := msg.TransformMaterials(chat.ProjectInput{Messages: input, Artifacts: manager})
 		for _, m := range view {
 			if !strings.Contains(m.TextContent(), body) {
 				t.Fatal("different clue kinds were deduplicated")

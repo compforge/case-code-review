@@ -5,7 +5,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -13,17 +13,17 @@ import (
 )
 
 type mockModel struct {
-	response *agentgo.LLMResponse
+	response *chat.LLMResponse
 	err      error
 }
 
-func (m *mockModel) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (m *mockModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 
 	return m.response, m.err
 }
 
-func newMockResponse(content string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}, StopReason: agentgo.StopReasonStop}}
+func newMockResponse(content string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(content)}, StopReason: chat.StopReasonStop}}
 }
 
 func makeTask() *template.LlmConversation {
@@ -215,6 +215,6 @@ func TestExtractCodeBlock(t *testing.T) {
 }
 
 func (m *mockModel) SupportsTools() bool { return true }
-func (m *mockModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return m.Generate(ctx, messages, tools, opts...) })
+func (m *mockModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return m.Generate(ctx, messages, tools, opts...) })
 }

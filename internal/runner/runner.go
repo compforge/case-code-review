@@ -14,10 +14,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/compforge/agentgo"
 	"github.com/compforge/go-stdx/slicesx"
 	repokit "github.com/compforge/repokit/toolkit/go"
+
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/rules"
 	"github.com/qiankunli/case-code-review/internal/config/template"
@@ -84,7 +85,7 @@ type Args struct {
 	FileFilter *rules.FileFilter
 
 	// LLM client for model inference.
-	ChatModel       agentgo.ChatModel
+	ChatModel       chat.ChatModel
 	MaxTokensBudget int64
 
 	// Tool registry mapping tool aliases to implementations.
@@ -1343,7 +1344,7 @@ func (a *Runner) extFromPath(path string) string {
 func (a *Runner) executePlanPhase(ctx context.Context, sc recording.Scope, rawDiff, changeFiles, rule string) (string, error) {
 	newPath := sc.Path()
 	pt := a.args.Template.PlanTask
-	messages := make([]agentgo.Message, 0, len(pt.Messages))
+	messages := make([]chat.Message, 0, len(pt.Messages))
 	for _, m := range pt.Messages {
 		content := m.Content
 		content = strings.ReplaceAll(content, "{{current_system_date_time}}", a.currentDate)
@@ -1353,13 +1354,13 @@ func (a *Runner) executePlanPhase(ctx context.Context, sc recording.Scope, rawDi
 		content = strings.ReplaceAll(content, "{{diff}}", rawDiff)
 		content = strings.ReplaceAll(content, "{{requirement_background}}", a.args.Background)
 		content = strings.ReplaceAll(content, "{{plan_tools}}", formatToolDefs(a.args.PlanToolDefs))
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 
 	fs := a.session.GetOrCreateScope(sc)
 	rec := fs.AppendTaskRecord(recording.PlanTask, messages)
 
-	resp, err := rec.Call(ctx, a.args.ChatModel, agentgo.LLMRequest{Messages: messages, Config: &agentgo.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(pt.ReasoningEffort))}})
+	resp, err := rec.Call(ctx, a.args.ChatModel, chat.LLMRequest{Messages: messages, Config: &chat.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(pt.ReasoningEffort))}})
 	if err != nil {
 		return "", fmt.Errorf("plan request: %w", err)
 	}

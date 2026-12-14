@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
@@ -25,7 +25,7 @@ type recordedModel struct {
 
 // executionRecorder joins model responses and later tool events by call ID.
 // Only UI routing, arguments, durations and aggregate usage are retained.
-// Native event recording belongs to the local AgentGo Session.
+// Native event recording belongs to the CCR execution journal.
 type executionRecorder struct {
 	executionID string
 	taskType    recording.TaskType
@@ -35,7 +35,7 @@ type executionRecorder struct {
 	mu     sync.Mutex
 	calls  map[string][]recordedCall
 	models []recordedModel
-	usage  agentgo.Usage
+	usage  chat.Usage
 }
 
 func newExecutionRecorder(spec ExecutionSpec, executionID string) *executionRecorder {
@@ -52,7 +52,7 @@ func newExecutionRecorder(spec ExecutionSpec, executionID string) *executionReco
 	}
 }
 
-func (r *executionRecorder) beginModel(taskType recording.TaskType, messages []agentgo.Message) *recording.TaskRecord {
+func (r *executionRecorder) beginModel(taskType recording.TaskType, messages []chat.Message) *recording.TaskRecord {
 	if r.session == nil {
 		return nil
 	}
@@ -62,7 +62,7 @@ func (r *executionRecorder) beginModel(taskType recording.TaskType, messages []a
 	return r.session.GetOrCreateScope(r.scope).AppendExecutionTaskRecord(r.executionID, taskType, messages)
 }
 
-func (r *executionRecorder) finishModel(response *agentgo.LLMResponse, duration time.Duration, trackEvent, succeeded bool) {
+func (r *executionRecorder) finishModel(response *chat.LLMResponse, duration time.Duration, trackEvent, succeeded bool) {
 	if response == nil {
 		return
 	}
@@ -90,7 +90,7 @@ func (r *executionRecorder) finishModel(response *agentgo.LLMResponse, duration 
 	}
 }
 
-func (r *executionRecorder) Usage() agentgo.Usage {
+func (r *executionRecorder) Usage() chat.Usage {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.usage
@@ -154,7 +154,7 @@ func toolResultText(raw []byte) string {
 	return string(raw)
 }
 
-func addLLMUsage(total *agentgo.Usage, usage *agentgo.Usage) {
+func addLLMUsage(total *chat.Usage, usage *chat.Usage) {
 	total.Input += usage.Input
 	total.Output += usage.Output
 	total.Reasoning += usage.Reasoning

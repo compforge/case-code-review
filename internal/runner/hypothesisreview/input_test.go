@@ -1,9 +1,10 @@
 package hypothesisreview
 
 import (
-	"github.com/compforge/agentgo"
 	"strings"
 	"testing"
+
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/runner/unitreview"
@@ -79,7 +80,7 @@ func TestReviewContextMessagesCompactIndependentlyWithoutChangingUnitSnapshots(t
 	for i, source := range messages {
 		message, ok := source.(interface {
 			Priority() int
-			Compact(float64) (agentgo.AgentMessage, float64)
+			Compact(float64) (chat.AgentMessage, float64)
 		})
 		if !ok {
 			t.Fatalf("missing review material representation on %T", source)

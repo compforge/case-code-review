@@ -4,10 +4,10 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
-func TestToAgentGoResponseCanonicalizesSingletonBatchTools(t *testing.T) {
+func TestResponseCanonicalizesSingletonBatchTools(t *testing.T) {
 	tests := []struct {
 		name      string
 		tool      string
@@ -48,7 +48,7 @@ func TestToAgentGoResponseCanonicalizesSingletonBatchTools(t *testing.T) {
 	}
 }
 
-func TestToAgentGoResponseCanonicalizesKnownToolArgumentDrift(t *testing.T) {
+func TestResponseCanonicalizesKnownToolArgumentDrift(t *testing.T) {
 	t.Run("read object", func(t *testing.T) {
 		args := canonicalResponseArgs(t, "read_files", `{"reads":{"file_path":"a.go","start_line":7}}`)
 		reads := args["reads"].([]any)
@@ -147,7 +147,7 @@ func TestCanonicalToolArgumentsUnwrapsSchemaShapedObject(t *testing.T) {
 	}
 	message, err := normalizeResponse(
 		toolResponse("submit_hypothesis", `{"hypothesis":{"path":"a.go","content":"issue"}}`),
-		[]agentgo.ToolSpec{{Name: "submit_hypothesis", Parameters: parameters}},
+		[]chat.ToolSpec{{Name: "submit_hypothesis", Parameters: parameters}},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -196,8 +196,8 @@ func TestNativeInvalidToolArgumentsSurviveNormalization(t *testing.T) {
 	}
 }
 
-func toolResponse(name, arguments string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: "call-1", Name: name, Args: json.RawMessage(arguments)})), StopReason: agentgo.StopReasonStop}}
+func toolResponse(name, arguments string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{ID: "call-1", Name: name, Args: json.RawMessage(arguments)})), StopReason: chat.StopReasonStop}}
 }
 
 func canonicalResponseArgs(t *testing.T, name, arguments string) map[string]any {

@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/compforge/agentgo"
-	agentsession "github.com/compforge/agentgo/session"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/telemetry"
@@ -53,7 +53,7 @@ func BeginOperation(ctx context.Context, name string, opts ...operation.Option) 
 
 // Call records bodies in a local framework Session and references it from the
 // business journal. Transport phases remain model error diagnostics.
-func (tr *TaskRecord) Call(ctx context.Context, client agentgo.ChatModel, request agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
+func (tr *TaskRecord) Call(ctx context.Context, client chat.ChatModel, request chat.LLMRequest) (*chat.LLMResponse, error) {
 	if tr == nil {
 		return llm.Call(ctx, client, request)
 	}
@@ -85,7 +85,7 @@ func (tr *TaskRecord) Call(ctx context.Context, client agentgo.ChatModel, reques
 	if run != nil {
 		defer func() { reportCapture(run.Close()) }()
 	}
-	execution := agentgo.Execution{ID: "model-1", Kind: agentgo.ExecutionKindModel, Attempt: 1}
+	execution := chat.Execution{ID: "model-1", Kind: chat.ExecutionKindModel, Attempt: 1}
 	attributes := []operation.Attribute{{Key: "execution_id", Value: tr.ExecutionID}, {Key: "task_type", Value: tr.Type}, {Key: "request_no", Value: tr.RequestNo}}
 	if tr.scopeSession != nil {
 		attributes = append(attributes, operation.Attribute{Key: "scope_id", Value: tr.scopeSession.ID}, operation.Attribute{Key: "kind", Value: tr.scopeSession.Kind}, operation.Attribute{Key: "scope", Value: tr.scopeSession.Scope}, operation.Attribute{Key: "filePath", Value: tr.scopeSession.Path}, operation.Attribute{Key: "paths", Value: tr.scopeSession.Paths})
@@ -96,13 +96,13 @@ func (tr *TaskRecord) Call(ctx context.Context, client agentgo.ChatModel, reques
 	started := time.Now()
 	ref, _ := operation.FromContext(ctx)
 	ctx, stage := telemetry.BeginOperation(ctx, "llm.request", operation.WithParent(ref.OperationID), operation.WithID(tr.OperationID), operation.WithStartTime(started), operation.WithAttributes(attributes...))
-	executor := agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{Middlewares: []agentgo.ModelMiddleware{llm.ModelRequestMiddleware}, OnEvent: func(event agentgo.Event) {
+	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{Middlewares: []chat.ModelMiddleware{llm.ModelRequestMiddleware}, OnEvent: func(event chat.Event) {
 		if run != nil {
 			reportCapture(run.Record(event))
 		}
 	}})
-	result, err := executor.Call(ctx, client, agentgo.ModelExecution{Execution: execution, Request: request})
-	response := &agentgo.LLMResponse{Message: result.Message}
+	result, err := executor.Call(ctx, client, chat.ModelExecution{Execution: execution, Request: request})
+	response := &chat.LLMResponse{Message: result.Message}
 	finished := time.Now()
 	duration := finished.Sub(started)
 	tr.SetResult(response, err, duration)
@@ -111,25 +111,25 @@ func (tr *TaskRecord) Call(ctx context.Context, client agentgo.ChatModel, reques
 	return response, err
 }
 
-func (ss *ReviewScope) RecordingModel(client agentgo.ChatModel, taskType TaskType) agentgo.ChatModel {
+func (ss *ReviewScope) RecordingModel(client chat.ChatModel, taskType TaskType) chat.ChatModel {
 	return &recordingModel{scope: ss, client: client, taskType: taskType}
 }
 
 type recordingModel struct {
 	scope    *ReviewScope
-	client   agentgo.ChatModel
+	client   chat.ChatModel
 	taskType TaskType
 }
 
-func (c *recordingModel) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
-	config := agentgo.ResolveCallConfig(opts)
-	request := agentgo.LLMRequest{Messages: messages,
+func (c *recordingModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+	config := chat.ResolveCallConfig(opts)
+	request := chat.LLMRequest{Messages: messages,
 		Tools: tools, Config: &config}
 
 	return c.scope.AppendTaskRecord(c.taskType, request.Messages).Call(ctx, c.client, request)
 }
 
 func (c *recordingModel) SupportsTools() bool { return c.client.SupportsTools() }
-func (c *recordingModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *recordingModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness"
@@ -24,7 +24,7 @@ import (
 func TestAssessmentToolRunsThroughHarnessWithoutRegistryProvider(t *testing.T) {
 	hypothesis := unitreview.Hypothesis{Path: "a.go", Content: "issue", ExistingCode: "x"}
 	hypothesis.ID = unitreview.IDFor(hypothesis)
-	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &assessmentScriptedClient{responses: []*chat.LLMResponse{
 		reviewToolResponse("call-1", SubmitAssessment.Name(), `{
 			"support":"supported","severity":"medium",
 			"attribution":"caused",
@@ -37,7 +37,7 @@ func TestAssessmentToolRunsThroughHarnessWithoutRegistryProvider(t *testing.T) {
 	collector := NewAssessmentCollector(hypothesis.ID)
 	execution, err := harness.NewExecution(harness.ExecutionSpec{
 		ChatModel:      client,
-		Messages:       []agentgo.AgentMessage{msg.Text("user", "review the case")},
+		Messages:       []chat.AgentMessage{msg.Text("user", "review the case")},
 		ToolDefs:       []llm.ToolDef{AssessmentToolDef()},
 		ToolHandler:    &AssessmentHook{Collector: collector},
 		CompletionTool: SubmitAssessment.Name(),
@@ -64,7 +64,7 @@ func TestAssessmentToolRunsThroughHarnessWithoutRegistryProvider(t *testing.T) {
 
 func TestReviewBindsAssessmentToCurrentHypothesis(t *testing.T) {
 	hypothesis := completeHypothesis("h-1", "a.go")
-	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &assessmentScriptedClient{responses: []*chat.LLMResponse{
 		reviewAssessmentResponse("call-1"),
 	}}
 	result := Review(context.Background(), Config{
@@ -92,7 +92,7 @@ func TestReviewCanAssessFromRetainedUnitSnapshotsWithoutReadingAgain(t *testing.
 		Kind: unit.CurrentSnapshot, Path: "a.go", Start: 1, End: 1, Total: 1,
 		Content: "File: a.go (Total lines: 1)\n1|fixed",
 	})
-	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &assessmentScriptedClient{responses: []*chat.LLMResponse{
 		reviewToolResponse("call-1", SubmitAssessment.Name(), `{
 			"support":"supported","severity":"medium","attribution":"caused",
 			"value":"actionable","novelty":"new","reason":"Unit evidence proves it",
@@ -134,7 +134,7 @@ func TestReviewReadFilesReportsRetainedUnitCoverage(t *testing.T) {
 	provider := &countingReviewReadProvider{}
 	registry := tool.NewRegistry()
 	registry.Register(provider)
-	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &assessmentScriptedClient{responses: []*chat.LLMResponse{
 		reviewToolResponse("read-1", tool.FileRead.Name(), `{"reads":[{"file_path":"a.go"}]}`),
 		reviewAssessmentResponse("submit-1"),
 	}}
@@ -168,7 +168,7 @@ func TestReviewReadFilesReportsRetainedUnitCoverage(t *testing.T) {
 func TestReviewExternalBoundaryForcesInsufficientAssessment(t *testing.T) {
 	hypothesis := completeHypothesis("h-external", "adapter.go")
 	hypothesis.Trigger = "external provider emits state x"
-	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &assessmentScriptedClient{responses: []*chat.LLMResponse{
 		reviewToolResponse("external-1", WebSearch.Name(), `{"query":"provider state x contract"}`),
 		reviewToolResponse("submit-supported", SubmitAssessment.Name(), `{
 			"support":"supported","severity":"medium","attribution":"caused","value":"actionable",
@@ -264,7 +264,7 @@ func completeHypothesis(id, path string) unitreview.Hypothesis {
 	}
 }
 
-func reviewAssessmentResponse(callID string) *agentgo.LLMResponse {
+func reviewAssessmentResponse(callID string) *chat.LLMResponse {
 	return reviewToolResponse(callID, SubmitAssessment.Name(), `{
 		"support":"insufficient","attribution":"unknown",
 		"value":"unknown","novelty":"new","reason":"missing decisive evidence","evidence":[]
@@ -272,20 +272,20 @@ func reviewAssessmentResponse(callID string) *agentgo.LLMResponse {
 }
 
 type assessmentScriptedClient struct {
-	responses []*agentgo.LLMResponse
-	requests  []agentgo.LLMRequest
+	responses []*chat.LLMResponse
+	requests  []chat.LLMRequest
 }
 
 type blockingAssessmentClient struct{}
 
-func (c *blockingAssessmentClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c *blockingAssessmentClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
-func (c *assessmentScriptedClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
-	config := agentgo.ResolveCallConfig(opts)
-	request := agentgo.LLMRequest{Messages: messages,
+func (c *assessmentScriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+	config := chat.ResolveCallConfig(opts)
+	request := chat.LLMRequest{Messages: messages,
 		Tools: tools, Config: &config}
 
 	c.requests = append(c.requests, request)
@@ -294,10 +294,10 @@ func (c *assessmentScriptedClient) Generate(ctx context.Context, messages []agen
 	return response, nil
 }
 
-func reviewToolResponse(id, name, arguments string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: id,
+func reviewToolResponse(id, name, arguments string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{ID: id,
 		Name: name,
-		Args: json.RawMessage(arguments)})), StopReason: agentgo.StopReasonToolUse}}
+		Args: json.RawMessage(arguments)})), StopReason: chat.StopReasonToolUse}}
 }
 
 type countingReviewReadProvider struct{ calls int }
@@ -321,7 +321,7 @@ func hasReceipt(receipts []EvidenceReceipt, kind, ref string) bool {
 func TestReviewAppendsHypothesisWithFreshExecutionState(t *testing.T) {
 	session := &harness.LoopSession{}
 	defer session.Close()
-	client := &assessmentScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &assessmentScriptedClient{responses: []*chat.LLMResponse{
 		reviewAssessmentResponse("call-1"), reviewAssessmentResponse("call-1"),
 	}}
 	comments, err := prcomment.Load("../prcomment/testdata/comments.json")
@@ -365,11 +365,11 @@ func TestReviewAppendsHypothesisWithFreshExecutionState(t *testing.T) {
 }
 
 func (c *blockingAssessmentClient) SupportsTools() bool { return true }
-func (c *blockingAssessmentClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *blockingAssessmentClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }
 
 func (c *assessmentScriptedClient) SupportsTools() bool { return true }
-func (c *assessmentScriptedClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *assessmentScriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

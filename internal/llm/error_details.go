@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net"
-
-	models "github.com/compforge/agentgo/llm"
 )
 
 // ErrorDetails is the stable failure projection persisted with an LLM error.
@@ -44,7 +42,7 @@ func (e *detailedError) errorDetails() ErrorDetails {
 // package. Unknown provider failures retain their original text until a stable
 // cross-provider classification exists.
 func DescribeError(err error) *ErrorDetails {
-	var route *models.RoutingError
+	var route *routingError
 	if errors.As(err, &route) {
 		fact := route.Attempt
 		attrs := map[string]any{"timeout_scope": fact.TimeoutScope, "endpoint": fact.Endpoint, "attempt": fact.Index, "duration_ms": fact.Duration.Milliseconds()}
@@ -96,7 +94,7 @@ func failurePhaseForRequest(attributes map[string]any) string {
 }
 
 func annotateRequestError(ctx context.Context, err error, progress *requestTrace) error {
-	if err == nil || !isTimeout(err) {
+	if err == nil || (!isTimeout(err) && !errors.Is(ctx.Err(), context.DeadlineExceeded)) {
 		return err
 	}
 	attributes := progress.attributes()

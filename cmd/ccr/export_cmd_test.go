@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestExportSessionATIF(t *testing.T) {
@@ -231,7 +231,7 @@ data: {"type":"message_stop"}
 	defer review.Finalize()
 	scope := review.GetOrCreateScope(recording.Scope{ID: "unit", Kind: "unit"})
 	model := llm.NewModel(llm.ResolvedEndpoint{Protocol: "anthropic", URL: server.URL, Model: "test", Token: "test-token"})
-	response, err := llm.Call(t.Context(), scope.RecordingModel(model, recording.PlanTask), agentgo.LLMRequest{Messages: []agentgo.Message{agentgo.UserMsg("review")}})
+	response, err := llm.Call(t.Context(), scope.RecordingModel(model, recording.PlanTask), chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("review")}})
 	if err != nil {
 		t.Fatal(err)
 	}

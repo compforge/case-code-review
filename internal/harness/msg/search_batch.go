@@ -3,7 +3,7 @@ package msg
 import (
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
@@ -69,12 +69,12 @@ func (b *SearchBatch) FromLLM(result LLMToolResult) bool {
 	return true
 }
 
-func (b *SearchBatch) renderCurrent() agentgo.Message {
+func (b *SearchBatch) renderCurrent() chat.Message {
 	return b.render(b.representation)
 }
 
-func (b *SearchBatch) GetRole() agentgo.Role { return domainRole(b.renderCurrent()) }
-func (b *SearchBatch) Raw() agentgo.AgentMessage {
+func (b *SearchBatch) GetRole() chat.Role { return domainRole(b.renderCurrent()) }
+func (b *SearchBatch) Raw() chat.AgentMessage {
 	raw := b.clone()
 	raw.representation = searchBatchFull
 	for i := range raw.items {
@@ -87,11 +87,11 @@ func (b *SearchBatch) Raw() agentgo.AgentMessage {
 func (b *SearchBatch) TextContent() string     { return domainText(b.renderCurrent()) }
 func (b *SearchBatch) ThinkingContent() string { return "" }
 func (b *SearchBatch) HasToolCalls() bool      { return domainHasToolCalls(b.renderCurrent()) }
-func (b *SearchBatch) ToMessage() (agentgo.Message, bool) {
+func (b *SearchBatch) ToMessage() (chat.Message, bool) {
 	return domainToMessage(b.renderCurrent(), b.ToolName(), b.GetTimestamp())
 }
 
-func (b *SearchBatch) render(representation searchBatchRepresentation) agentgo.Message {
+func (b *SearchBatch) render(representation searchBatchRepresentation) chat.Message {
 	parts := make([]string, len(b.items))
 	for i, item := range b.items {
 		if item.result != nil {
@@ -104,14 +104,14 @@ func (b *SearchBatch) render(representation searchBatchRepresentation) agentgo.M
 	if representation == searchBatchFull {
 		content = tool.AppendCodeSearchSource(content, b.sharedSource)
 	}
-	return agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}, Metadata: map[string]any{"tool_call_id": b.toolCallID}}
+	return chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(content)}, Metadata: map[string]any{"tool_call_id": b.toolCallID}}
 }
 
 func (b *SearchBatch) ToolName() string { return CodeSearchToolName }
 
 func (b *SearchBatch) Priority() int { return 0 }
 
-func (b *SearchBatch) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (b *SearchBatch) Compact(expect float64) (chat.AgentMessage, float64) {
 	next := b.clone()
 	next.representation, expect = compactRepresentation(expect, b.representation, searchBatchReference, next.render)
 	return next, expect

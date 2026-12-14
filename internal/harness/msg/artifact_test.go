@@ -1,31 +1,21 @@
 package msg
 
 import (
-	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
-func withSourceManager(t *testing.T, messages []agentgo.AgentMessage, check func(agentgo.ArtifactManager)) {
+func withSourceManager(t *testing.T, messages []chat.AgentMessage, check func(*MaterialSet)) {
 	t.Helper()
-	stop := errors.New("initialization-only test")
-	agent := agentgo.NewAgent(agentgo.WithBeforeRun(func(_ context.Context, run agentgo.BeforeRunContext) error {
-		if err := RegisterArtifacts(run.Artifacts, messages); err != nil {
-			return err
-		}
-		check(run.Artifacts)
-		return stop
-	}))
-	if err := agent.Prompt(t.Context(), "test"); !errors.Is(err, stop) {
-		t.Fatal(err)
-	}
+	manager := NewMaterialSet(nil)
+	manager.Observe(messages)
+	check(manager)
 }
 
 func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
@@ -37,19 +27,19 @@ func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
 	base.Ref = "revision"
 	changed := *a
 	changed.Content = strings.ReplaceAll(changed.Content, "line 1", "changed")
-	values := SourceArtifacts([]agentgo.AgentMessage{a, &same, &base, &changed})
+	values := SourceArtifacts([]chat.AgentMessage{a, &same, &base, &changed})
 	if len(values) != 3 {
 		t.Fatalf("identity conflated or duplicated source: %d", len(values))
 	}
-	c, err := agentgo.NewCodec(codec.Type[SourceArtifact]("ccr.source.v1"))
+	c, err := chat.NewCodec(codec.Type[SourceArtifact]("ccr.source.v1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := c.Marshal(agentgo.AgentState{Artifacts: values})
+	encoded, err := c.Marshal(chat.AgentState{Artifacts: values})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded agentgo.AgentState
+	var decoded chat.AgentState
 	if err := c.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
@@ -58,20 +48,20 @@ func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
 	}
 	clipped := sourceFile("clip.go", 1, 1)
 	clipped.Content += "[Output truncated: line shortened]\n"
-	if len(SourceArtifacts([]agentgo.AgentMessage{clipped})) != 0 {
+	if len(SourceArtifacts([]chat.AgentMessage{clipped})) != 0 {
 		t.Fatal("clipped line became exact source")
 	}
 }
 
 func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 	a, b := sourceFile("a.go", 1, 20), sourceFile("a.go", 10, 30)
-	input := []agentgo.AgentMessage{a, b}
-	withSourceManager(t, input, func(manager agentgo.ArtifactManager) {
-		project := func(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
-			return TransformSource(agentgo.ProjectInput{Messages: messages, Artifacts: manager})
+	input := []chat.AgentMessage{a, b}
+	withSourceManager(t, input, func(manager *MaterialSet) {
+		project := func(messages []chat.AgentMessage) []chat.AgentMessage {
+			return TransformSource(chat.ProjectInput{Messages: messages, Artifacts: manager})
 		}
 		view := project(input)
-		standalone := TransformSource(agentgo.ProjectInput{Messages: input})
+		standalone := TransformSource(chat.ProjectInput{Messages: input})
 		for i := range view {
 			if view[i].TextContent() != standalone[i].TextContent() {
 				t.Fatal("inventory changed existing projection policy")
@@ -81,7 +71,7 @@ func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 			t.Fatal("overlap not deduplicated")
 		}
 		reduced, _ := a.Compact(0)
-		rebuilt := project([]agentgo.AgentMessage{reduced, view[1]})
+		rebuilt := project([]chat.AgentMessage{reduced, view[1]})
 		if !strings.Contains(rebuilt[1].TextContent(), "10|line 10\n") {
 			t.Fatal("retained inventory claimed invisible coverage")
 		}
@@ -101,21 +91,19 @@ func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 func TestSourceRegistrationHandlesSearchAndConcurrentReads(t *testing.T) {
 	file := sourceFile("a.go", 1, 3)
 	search := FromLLM(LLMToolResult{Tool: CodeSearchToolName, ToolCallID: "search", Arguments: map[string]any{"searches": []any{map[string]any{"query": "line"}}}, Content: tool.MergeCodeSearchResults([]string{"File: a.go\nMatch lines: 1\n1|line 1\nContext:\nLINE_RANGE: 1-3\n1|line 1\n2|line 2\n3|line 3"})})
-	withSourceManager(t, nil, func(manager agentgo.ArtifactManager) {
+	withSourceManager(t, nil, func(manager *MaterialSet) {
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
-				if err := RegisterArtifacts(manager, []agentgo.AgentMessage{file, search}); err != nil {
-					t.Error(err)
-				}
+				manager.Observe([]chat.AgentMessage{file, search})
 			})
 		}
 		wg.Wait()
-		expected := SourceArtifacts([]agentgo.AgentMessage{file, search})
+		expected := SourceArtifacts([]chat.AgentMessage{file, search})
 		if !reflect.DeepEqual(manager.ListArtifacts(), expected) {
 			t.Fatal("parallel registration lost or duplicated material")
 		}
-		view := TransformSource(agentgo.ProjectInput{Messages: []agentgo.AgentMessage{search, file}, Artifacts: manager})
+		view := TransformSource(chat.ProjectInput{Messages: []chat.AgentMessage{search, file}, Artifacts: manager})
 		if strings.Contains(view[1].TextContent(), "2|line 2\n") {
 			t.Fatal("search/read evidence was not shared")
 		}

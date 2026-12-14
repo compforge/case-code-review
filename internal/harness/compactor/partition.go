@@ -3,8 +3,8 @@ package compactor
 import (
 	"fmt"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 )
 
 type zone uint8
@@ -18,17 +18,17 @@ const (
 // FixedContext supplies the essential task projection that must survive generic
 // trimming and summarization. Its Raw must retain the original task message.
 type FixedContext interface {
-	FixedContext() agentgo.AgentMessage
+	FixedContext() chat.AgentMessage
 }
 
 type segment struct {
 	zone     zone
-	messages []agentgo.AgentMessage
+	messages []chat.AgentMessage
 }
 
 // partition keeps chronological anchors in place, including instructions added
 // between review tasks in a continued execution. History never crosses an anchor.
-func partition(messages []agentgo.AgentMessage, recentTokens int) []segment {
+func partition(messages []chat.AgentMessage, recentTokens int) []segment {
 	start := activeStart(messages, recentTokens)
 	// A continued Lane can append another task. Its latest anchor supersedes
 	// earlier task anchors; retaining every completed hypothesis forever would
@@ -37,7 +37,7 @@ func partition(messages []agentgo.AgentMessage, recentTokens int) []segment {
 	for i, message := range messages {
 		if _, ok := message.(FixedContext); ok {
 			taskAnchor = i
-		} else if native, ok := message.(agentgo.Message); taskAnchor < 0 && ok && native.Role == agentgo.RoleUser {
+		} else if native, ok := message.(chat.Message); taskAnchor < 0 && ok && native.Role == chat.RoleUser {
 			// Bare Harness executions can supply the initiating task as a native message.
 			taskAnchor = i
 		}
@@ -47,7 +47,7 @@ func partition(messages []agentgo.AgentMessage, recentTokens int) []segment {
 		kind := history
 		if i >= start {
 			kind = active
-		} else if message.GetRole() == agentgo.RoleSystem {
+		} else if message.GetRole() == chat.RoleSystem {
 			kind = fixed
 		} else if material, ok := message.(interface{ RequiredMaterial() bool }); ok && material.RequiredMaterial() && i > taskAnchor {
 			kind = fixed
@@ -63,12 +63,12 @@ func partition(messages []agentgo.AgentMessage, recentTokens int) []segment {
 	return segments
 }
 
-func activeStart(messages []agentgo.AgentMessage, budget int) int {
+func activeStart(messages []chat.AgentMessage, budget int) int {
 	// An assistant response and everything up to the next assistant response is
 	// one round. This includes all parallel tool results and subsequent steering.
 	var rounds []int
 	for i, message := range messages {
-		if message.GetRole() == agentgo.RoleAssistant {
+		if message.GetRole() == chat.RoleAssistant {
 			rounds = append(rounds, i)
 		}
 	}
@@ -77,9 +77,9 @@ func activeStart(messages []agentgo.AgentMessage, budget int) int {
 		return len(messages)
 	}
 	start := rounds[len(rounds)-1]
-	used := agentcontext.EstimateTotal(messages[start:])
+	used := memory.EstimateTotal(messages[start:])
 	for i := len(rounds) - 2; i >= 0; i-- {
-		tokens := agentcontext.EstimateTotal(messages[rounds[i]:start])
+		tokens := memory.EstimateTotal(messages[rounds[i]:start])
 		if used+tokens > budget {
 			break
 		}
@@ -88,8 +88,8 @@ func activeStart(messages []agentgo.AgentMessage, budget int) int {
 	return start
 }
 
-func flatten(segments []segment) []agentgo.AgentMessage {
-	var messages []agentgo.AgentMessage
+func flatten(segments []segment) []chat.AgentMessage {
+	var messages []chat.AgentMessage
 	for _, part := range segments {
 		messages = append(messages, part.messages...)
 	}
@@ -98,14 +98,14 @@ func flatten(segments []segment) []agentgo.AgentMessage {
 
 // validateTools rejects orphaned results and incomplete historical rounds.
 // A pending call at the very end is allowed for explicit/manual compaction.
-func validateTools(messages []agentgo.AgentMessage) error {
+func validateTools(messages []chat.AgentMessage) error {
 	pending := make(map[string]bool)
 	for _, message := range messages {
 		wire, include := message.ToMessage()
 		if !include {
 			continue
 		}
-		if wire.Role == agentgo.RoleAssistant {
+		if wire.Role == chat.RoleAssistant {
 			if len(pending) != 0 {
 				return fmt.Errorf("context has an incomplete tool round")
 			}
@@ -113,7 +113,7 @@ func validateTools(messages []agentgo.AgentMessage) error {
 				pending[call.ID] = true
 			}
 		}
-		if wire.Role == agentgo.RoleTool {
+		if wire.Role == chat.RoleTool {
 			id, _ := wire.Metadata["tool_call_id"].(string)
 			if !pending[id] {
 				return fmt.Errorf("context has an orphaned tool result")

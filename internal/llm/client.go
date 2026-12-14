@@ -1,4 +1,4 @@
-// Package llm configures native AgentGo models and applies CCR review budgets.
+// Package llm configures model transports and applies CCR review budgets.
 package llm
 
 import (
@@ -7,8 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/compforge/agentgo"
 	tiktoken "github.com/pkoukk/tiktoken-go"
+
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 var AppVersion = "dev"
@@ -46,8 +47,8 @@ type ModelConfig struct {
 
 // --- Factory ---
 
-// NewModel configures one AgentGo model from an application endpoint.
-func NewModel(ep ResolvedEndpoint) agentgo.ChatModel {
+// NewModel configures a model transport from an application endpoint.
+func NewModel(ep ResolvedEndpoint) chat.ChatModel {
 	cfg := ModelConfig{
 		URL:        ep.URL,
 		APIKey:     ep.Token,

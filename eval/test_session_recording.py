@@ -93,6 +93,21 @@ class NativeSessionTests(unittest.TestCase):
         compacted = [r for r in recording.records if r["type"] == "context_compacted"]
         self.assertEqual([r["tokens_after"] for r in compacted], [50, 50])
 
+    def test_v1_session_is_explicitly_unsupported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(__file__).parents[1] / "testdata/recording"
+            shutil.copytree(source, directory, dirs_exist_ok=True)
+            path = Path(directory) / "review.jsonl"
+            loop = path.with_suffix(".sessions") / "loop.jsonl"
+            lines = loop.read_text().splitlines()
+            header = json.loads(lines[0])
+            header["data"]["version"] = 1
+            lines[0] = json.dumps(header)
+            loop.write_text("\n".join(lines) + "\n")
+            recording = Recording.read(path)
+            self.assertTrue(any("unsupported Session version" in gap for gap in recording.gaps))
+            self.assertEqual(recording.costs()["rounds"], 0)
+
     def test_session_without_timeline_keeps_native_call_joins(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(__file__).parents[1] / "testdata/recording"
@@ -136,7 +151,7 @@ class NativeSessionTests(unittest.TestCase):
             for record in records:
                 data = record.get("data", {})
                 if record["type"] == "model_exec_end" and data.get("error"):
-                    data["partial_message"] = {"type": "message", "value": {
+                    data["partial_message"] = {"kind": "ccr.message.v2", "value": {
                         "role": "assistant", "content": [{"type": "text", "text": "unfinished"}],
                         "usage": {"input": 4, "output": 9, "reasoning": 7},
                     }}

@@ -5,17 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // SourceArtifact is an immutable observation of exact source lines. Snapshot,
 // ref, path and content all participate in identity: a later read may overlap
 // an earlier one without replacing its evidence. Outline and clipped lines do
-// not establish source coverage. Fields are portable via AgentGo's codec.
+// not establish source coverage. Fields are portable via the checkpoint codec.
 type SourceArtifact struct {
 	Path     string               `codec:"path"`
 	Snapshot FileSnapshot         `codec:"snapshot"`
@@ -59,8 +62,8 @@ func sourceArtifact(text, path string, snapshot FileSnapshot, ref string) Source
 // SourceArtifacts extracts material independently of the current projection.
 // Raw is used only at registration; registered content is never treated as
 // proof that a compacted message still displays that content to the model.
-func SourceArtifacts(messages []agentgo.AgentMessage) []agentgo.Artifact {
-	values := make(map[string]agentgo.Artifact)
+func SourceArtifacts(messages []chat.AgentMessage) []chat.Artifact {
+	values := make(map[string]chat.Artifact)
 	add := func(text, path string, snapshot FileSnapshot, ref string) {
 		a := sourceArtifact(text, path, snapshot, ref)
 		if len(a.Lines) > 0 {
@@ -103,7 +106,7 @@ func SourceArtifacts(messages []agentgo.AgentMessage) []agentgo.Artifact {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	out := make([]agentgo.Artifact, 0, len(keys))
+	out := make([]chat.Artifact, 0, len(keys))
 	for _, key := range keys {
 		out = append(out, values[key])
 	}
@@ -111,7 +114,7 @@ func SourceArtifacts(messages []agentgo.AgentMessage) []agentgo.Artifact {
 }
 
 // Artifacts collects independently addressable material from typed messages.
-func Artifacts(messages []agentgo.AgentMessage) []agentgo.Artifact {
+func Artifacts(messages []chat.AgentMessage) []chat.Artifact {
 	values := SourceArtifacts(messages)
 	seen := make(map[string]bool)
 	for _, message := range messages {
@@ -126,22 +129,73 @@ func Artifacts(messages []agentgo.AgentMessage) []agentgo.Artifact {
 	return values
 }
 
-func RegisterArtifacts(manager agentgo.ArtifactManager, messages []agentgo.AgentMessage) error {
-	for _, value := range Artifacts(messages) {
-		// Immutable content IDs make duplicate registration safe, including parallel
-		// tools. Never read-modify-write a shared file record and lose another range.
-		if err := manager.AddArtifact(value, false); err != nil && !errors.Is(err, agentgo.ErrArtifactExists) {
-			return err
-		}
+// MaterialSet is the run-local inventory shared by projection and the session
+// codec. Each compaction gets a private copy so a rejected rewrite cannot
+// publish material to the next request.
+type MaterialSet struct {
+	mu   sync.RWMutex
+	byID map[string]chat.Artifact
+}
+
+func NewMaterialSet(initial []chat.Artifact) *MaterialSet {
+	set := &MaterialSet{byID: make(map[string]chat.Artifact, len(initial))}
+	for _, v := range initial {
+		set.byID[v.ID()] = v
 	}
+	return set
+}
+
+// Observe merges immutable, content-addressed material from committed messages.
+func (m *MaterialSet) Observe(messages []chat.AgentMessage) {
+	values := Artifacts(messages)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, v := range values {
+		m.byID[v.ID()] = v
+	}
+}
+
+func (m *MaterialSet) AddArtifact(v chat.Artifact, overwrite bool) error {
+	if v == nil {
+		return errors.New("missing review material")
+	}
+	id := v.ID()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !overwrite && m.byID[id] != nil {
+		return chat.ErrArtifactExists
+	}
+	m.byID[id] = v
 	return nil
+}
+func (m *MaterialSet) GetArtifact(id string) (chat.Artifact, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	v, ok := m.byID[id]
+	return v, ok
+}
+func (m *MaterialSet) DeleteArtifact(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.byID[id]
+	delete(m.byID, id)
+	return ok
+}
+func (m *MaterialSet) ListArtifacts() []chat.Artifact {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]chat.Artifact, 0, len(m.byID))
+	for _, k := range slices.Sorted(maps.Keys(m.byID)) {
+		out = append(out, m.byID[k])
+	}
+	return out
 }
 
 // Registered observations establish identity; each TransformSource invocation
 // separately determines which of their lines are actually visible this time.
 type sourceInventory map[sourceLine]map[string]bool
 
-func registeredSource(artifacts []agentgo.Artifact) sourceInventory {
+func registeredSource(artifacts []chat.Artifact) sourceInventory {
 	inventory := make(sourceInventory)
 	for _, value := range artifacts {
 		source, ok := value.(SourceArtifact)

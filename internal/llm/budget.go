@@ -7,7 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // ErrTokenBudget means a run's reported token allowance is exhausted. It is a
@@ -30,14 +30,14 @@ func (e *TokenBudgetError) errorDetails() ErrorDetails {
 // retries inside them) can finish; missing provider usage is not fabricated.
 // It does not reserve estimated cost or promise an exact billing ceiling.
 type BudgetModel struct {
-	client      agentgo.ChatModel
+	client      chat.ChatModel
 	limit       int64
 	used        atomic.Int64
 	once        sync.Once
 	onExhausted func(used, limit int64)
 }
 
-func NewBudgetModel(client agentgo.ChatModel, limit int64, onExhausted func(int64, int64)) *BudgetModel {
+func NewBudgetModel(client chat.ChatModel, limit int64, onExhausted func(int64, int64)) *BudgetModel {
 	return &BudgetModel{client: client, limit: limit, onExhausted: onExhausted}
 }
 func (c *BudgetModel) Used() int64 { return c.used.Load() }
@@ -62,12 +62,12 @@ func (c *BudgetModel) Check() error {
 }
 
 // +spec=`Each routed attempt's reported usage is charged once; the final response is only a fallback when no attempt facts exist`
-func (c *BudgetModel) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c *BudgetModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	if err := c.Check(); err != nil {
 		return nil, err
 	}
 	var attempted atomic.Bool
-	ctx = ObserveAttempts(ctx, func(_ context.Context, attempt agentgo.ModelAttempt, _ error) {
+	ctx = ObserveAttempts(ctx, func(_ context.Context, attempt chat.ModelAttempt, _ error) {
 		attempted.Store(true)
 		c.addUsage(attempt.Usage)
 	})
@@ -77,7 +77,7 @@ func (c *BudgetModel) Generate(ctx context.Context, messages []agentgo.Message, 
 	}
 	return response, err
 }
-func (c *BudgetModel) addUsage(usage *agentgo.Usage) {
+func (c *BudgetModel) addUsage(usage *chat.Usage) {
 	if usage == nil {
 		return
 	}
@@ -90,12 +90,12 @@ func (c *BudgetModel) addUsage(usage *agentgo.Usage) {
 }
 
 func (c *BudgetModel) SupportsTools() bool { return c.client.SupportsTools() }
-func (c *BudgetModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
+func (c *BudgetModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
 	if err := c.Check(); err != nil {
 		return nil, err
 	}
 	var attempted atomic.Bool
-	ctx = ObserveAttempts(ctx, func(_ context.Context, attempt agentgo.ModelAttempt, _ error) {
+	ctx = ObserveAttempts(ctx, func(_ context.Context, attempt chat.ModelAttempt, _ error) {
 		attempted.Store(true)
 		c.addUsage(attempt.Usage)
 	})
@@ -103,7 +103,7 @@ func (c *BudgetModel) GenerateStream(ctx context.Context, messages []agentgo.Mes
 	if err != nil {
 		return nil, err
 	}
-	return observeStream(ctx, stream, func(message agentgo.Message, err error, sourceEnded bool) (agentgo.Message, error) {
+	return observeStream(ctx, stream, func(message chat.Message, err error, sourceEnded bool) (chat.Message, error) {
 		if sourceEnded && !attempted.Load() {
 			c.addUsage(message.Usage)
 		}

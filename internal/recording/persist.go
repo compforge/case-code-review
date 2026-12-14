@@ -22,7 +22,7 @@ var sessionSubDir = "sessions"
 
 // SchemaVersion stamps every session_start so readers consume one explicit
 // protocol instead of guessing old record semantics. v14 combines Review
-// metadata and operation updates; native AgentGo Sessions own call bodies.
+// metadata and operation updates; CCR execution journals own call bodies.
 const SchemaVersion = 14
 
 // evalTagEnv lets a run tag its transcript with the population it belongs to

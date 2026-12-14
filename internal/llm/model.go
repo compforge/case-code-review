@@ -9,17 +9,19 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
-	models "github.com/compforge/agentgo/llm"
+	"github.com/voocel/litellm/provider/anthropic"
+	"github.com/voocel/litellm/provider/compat"
+
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // configuredModel applies CCR's connection and cache policy to native calls.
-// AgentGo owns protocol serialization, reasoning and routing.
+// litellm serializes provider requests. CCR owns routing and call budgets.
 //
 // +spec=`Native Harness requests retain message metadata, raw provider history and all call options`
 // +link=component://docs/harness.md
 type configuredModel struct {
-	model    agentgo.ChatModel
+	model    chat.ChatModel
 	err      error
 	cfg      ModelConfig
 	protocol string
@@ -43,37 +45,31 @@ func newConfiguredModel(protocol string, cfg ModelConfig) *configuredModel {
 	cfg.URL = url
 	client := &configuredModel{cfg: cfg, protocol: protocol}
 	if cfg.Model != "" {
-		client.model, client.err = client.newModel(cfg.Model)
+		client.model, client.err = client.newModel()
 	}
 	return client
 }
 
-func (c *configuredModel) newModel(name string) (agentgo.ChatModel, error) {
+func (c *configuredModel) newModel() (chat.ChatModel, error) {
 	base := strings.TrimSuffix(c.cfg.URL, "/chat/completions")
 	if c.protocol == "anthropic" {
 		base = strings.TrimSuffix(c.cfg.URL, "/v1/messages")
 	}
 	// Scope opaque provider replay state to the configured endpoint.
 	endpointID := sha256.Sum256([]byte(c.cfg.URL))
-	options := []models.ModelOption{
-		models.WithProviderExtra(map[string]any{"name": fmt.Sprintf("%s-%x", c.protocol, endpointID[:8])}),
-		models.WithAPIKey(c.cfg.APIKey), models.WithBaseURL(base),
-		models.WithRequestTimeout(c.cfg.Timeout), models.WithExtra(c.cfg.ExtraBody),
-		models.WithHTTPTransport(&clientTransport{cfg: c.cfg, anthropic: c.protocol == "anthropic"}),
+	httpClient := &http.Client{Timeout: c.cfg.Timeout, Transport: &clientTransport{cfg: c.cfg, anthropic: c.protocol == "anthropic"}}
+	id := fmt.Sprintf("%s-%x", c.protocol, endpointID[:8])
+	ep := &endpoint{cfg: c.cfg, anthropic: c.protocol == "anthropic"}
+	var err error
+	if ep.anthropic {
+		ep.provider, err = anthropic.New(anthropic.Config{Name: id, BaseURL: base, APIKey: c.cfg.APIKey, HTTPClient: httpClient})
+	} else {
+		ep.provider, err = compat.New(compat.Config{Name: id, BaseURL: base, APIKey: c.cfg.APIKey, HTTPClient: httpClient})
 	}
-
-	model, err := models.NewModel(c.protocol, name, options...)
-	if err != nil {
-		return nil, err
-	}
-	model.GetConfig().MaxTokens = 0
-	if c.protocol == "anthropic" {
-		model.GetConfig().MaxTokens = 8192
-	}
-	return model, nil
+	return ep, err
 }
 
-func (c *configuredModel) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c *configuredModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -97,7 +93,7 @@ func (c *configuredModel) Generate(ctx context.Context, messages []agentgo.Messa
 	return response, nil
 }
 func (c *configuredModel) SupportsTools() bool { return c.model != nil && c.model.SupportsTools() }
-func (c *configuredModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
+func (c *configuredModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
 	if c.err != nil {
 		return nil, c.err
 	}
@@ -114,7 +110,7 @@ func (c *configuredModel) GenerateStream(ctx context.Context, messages []agentgo
 		progress.finish()
 		return nil, annotateRequestError(ctx, err, progress)
 	}
-	return observeStream(ctx, stream, func(message agentgo.Message, err error, sourceEnded bool) (agentgo.Message, error) {
+	return observeStream(ctx, stream, func(message chat.Message, err error, sourceEnded bool) (chat.Message, error) {
 		progress.finish()
 		if err != nil {
 			err = annotateRequestError(ctx, err, progress)
@@ -123,11 +119,11 @@ func (c *configuredModel) GenerateStream(ctx context.Context, messages []agentgo
 	}), nil
 }
 
-func cacheMessages(messages []agentgo.Message) []agentgo.Message {
+func cacheMessages(messages []chat.Message) []chat.Message {
 	// Cache policy changes a request-local copy, never the accepted history.
-	messages = append([]agentgo.Message(nil), messages...)
+	messages = append([]chat.Message(nil), messages...)
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == agentgo.RoleSystem {
+		if messages[i].Role == chat.RoleSystem {
 			metadata := maps.Clone(messages[i].Metadata)
 			if metadata == nil {
 				metadata = make(map[string]any)
@@ -149,7 +145,7 @@ type clientTransport struct {
 }
 
 // Authentication policy and transport progress belong to CCR's connection
-// configuration; request/response protocol handling remains in AgentGo.
+// configuration; litellm handles the wire protocol.
 func (t *clientTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	request = request.Clone(request.Context())
 	request.Header.Set("User-Agent", userAgent(""))

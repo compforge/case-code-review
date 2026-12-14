@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func recordedRequest(t *testing.T, run func(context.Context) error) operation.Snapshot {
@@ -45,7 +45,7 @@ func TestModelCallFallbackDoesNotRecordTransportStages(t *testing.T) {
 		{Protocol: "openai", URL: success.URL + "/v1/chat/completions", Model: "b", Alias: "fallback", Timeout: time.Second},
 	}, RoutingOptions{CallTimeout: time.Second})
 	snapshot := recordedRequest(t, func(ctx context.Context) error {
-		response, err := Call(ctx, router, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("hi")}}}, Config: &agentgo.CallConfig{}})
+		response, err := Call(ctx, router, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("hi")}}}, Config: &chat.CallConfig{}})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestModelCallTimeoutPreservesNetworkErrorPhase(t *testing.T) {
 	snapshot := recordedRequest(t, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
-		_, err := Call(ctx, client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("hi")}}}, Config: &agentgo.CallConfig{}})
+		_, err := Call(ctx, client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("hi")}}}, Config: &chat.CallConfig{}})
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("error=%v", err)
 		}
@@ -104,7 +104,7 @@ func TestModelCallDoesNotRetryInsideProvider(t *testing.T) {
 	defer server.Close()
 	client := newOpenAIModel(ModelConfig{URL: server.URL + "/v1/chat/completions", Model: "test"})
 	snapshot := recordedRequest(t, func(ctx context.Context) error {
-		_, err := Call(ctx, client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("hi")}}}, Config: &agentgo.CallConfig{}})
+		_, err := Call(ctx, client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("hi")}}}, Config: &chat.CallConfig{}})
 		return err
 	})
 	if snapshot.Status != operation.Failed {
@@ -128,7 +128,7 @@ func TestModelCallTimeoutPreservesResponseReadError(t *testing.T) {
 	snapshot := recordedRequest(t, func(ctx context.Context) error {
 		ctx, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
 		defer cancel()
-		_, err := Call(ctx, client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("hi")}}}, Config: &agentgo.CallConfig{}})
+		_, err := Call(ctx, client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("hi")}}}, Config: &chat.CallConfig{}})
 		details := DescribeError(err)
 		if details == nil || details.Attributes["request_phase"] != requestPhaseResponseRead {
 			t.Fatalf("error=%v details=%+v", err, details)
