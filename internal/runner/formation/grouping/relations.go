@@ -1,0 +1,211 @@
+package grouping
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+
+	cg "github.com/compforge/codegraph"
+	"github.com/qiankunli/case-code-review/internal/language"
+)
+
+// relations keeps binding nodes as well as resolved declarations. This is why
+// an import can travel with its users without guessing from identifier spelling.
+func relations(ctx context.Context, fs []Fragment, graphs ...*cg.Graph) ([]Relation, error) {
+	var out []Relation
+	seen := map[Relation]bool{}
+	for side, g := range graphs {
+		if g == nil {
+			continue
+		}
+		declarations := declarationsByFile(g.Nodes())
+		owners := map[string][]int{}
+		for i, f := range fs {
+			ref := f.AfterRef
+			if side == 0 {
+				ref = f.BeforeRef
+			}
+			if ref != "" && ref != g.Snapshot() {
+				return nil, &snapshotError{ref, g.Snapshot()}
+			}
+			for _, id := range fragmentNodes(f, declarations, side == 0) {
+				owners[id] = append(owners[id], i)
+			}
+		}
+		if len(owners) < 2 {
+			continue
+		}
+		evidence, aliases, err := queryEvidence(ctx, g, owners)
+		if err != nil {
+			return nil, fmt.Errorf("group fragments in snapshot %s: %w", g.Snapshot(), err)
+		}
+		emit := func(source, target string, kind cg.RelationKind, confidence cg.Confidence, touched bool) {
+			s, _ := g.Node(source)
+			t, _ := g.Node(target)
+			for _, i := range owners[source] {
+				for _, j := range owners[target] {
+					if i == j {
+						continue
+					}
+					c := language.Connection{Snapshot: g.Snapshot(), Source: source, Target: target, Kind: kind, Confidence: confidence, Touched: touched}
+					if s.Location != nil {
+						c.SourcePath = s.Location.Path
+					}
+					if t.Location != nil {
+						c.TargetPath = t.Location.Path
+					}
+					e := Relation{Before: side == 0, FromFragment: fs[i].ID, ToFragment: fs[j].ID, Link: c}
+					if !seen[e] {
+						seen[e] = true
+						out = append(out, e)
+					}
+				}
+			}
+		}
+		for _, e := range evidence {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			touched := false
+			if e.site != nil {
+				loc := locationSpan(*e.site)
+				for _, i := range owners[e.source] {
+					for _, span := range fs[i].ChangedSpans(side == 0) {
+						if loc.Start <= span.End && loc.End >= span.Start {
+							touched = true
+						}
+					}
+				}
+			}
+			type hop struct {
+				id         string
+				confidence cg.Confidence
+			}
+			queue := []hop{{e.target, e.confidence}}
+			visited := map[string]bool{}
+			for len(queue) > 0 {
+				h := queue[0]
+				queue = queue[1:]
+				if visited[h.id] {
+					continue
+				}
+				visited[h.id] = true
+				emit(e.source, h.id, e.kind, h.confidence, touched)
+				for _, alias := range aliases[h.id] {
+					queue = append(queue, hop{alias.Target, h.confidence.Weaker(alias.Confidence)})
+				}
+			}
+		}
+	}
+	byID := map[string]Fragment{}
+	for _, f := range fs {
+		byID[f.ID] = f
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if x, y := relationStrength(a, byID), relationStrength(b, byID); x != y {
+			return x < y
+		}
+		if a.Link.Touched != b.Link.Touched {
+			return a.Link.Touched
+		}
+		if a.Link.Confidence != b.Link.Confidence {
+			return a.Link.Confidence.AtLeast(b.Link.Confidence)
+		}
+		if a.FromFragment != b.FromFragment {
+			return a.FromFragment < b.FromFragment
+		}
+		if a.ToFragment != b.ToFragment {
+			return a.ToFragment < b.ToFragment
+		}
+		if a.Before != b.Before {
+			return a.Before
+		}
+		return a.Link.Kind < b.Link.Kind
+	})
+	return out, nil
+}
+
+type snapshotError struct{ anchor, graph string }
+
+func (e *snapshotError) Error() string {
+	return "fragment snapshot " + e.anchor + " does not match graph " + e.graph
+}
+
+type dependency struct {
+	source, target string
+	kind           cg.RelationKind
+	confidence     cg.Confidence
+	site           *cg.Location
+}
+
+// +spec=Only relationships between edited declarations or their bindings justify a merge. File reachability alone cannot connect two edits.
+// +link=component://docs/unit-model.md
+func queryEvidence(ctx context.Context, g *cg.Graph, owners map[string][]int) ([]dependency, map[string][]cg.Relation, error) {
+	params := map[string]any{"ids": slices.Sorted(maps.Keys(owners))}
+	direct, err := g.Query(ctx, `
+        MATCH (s)-[r]->(t)
+        WHERE s.id IN $ids AND (r.level = 'symbol' OR r.kind IN ['aliases','exports'])
+          AND (t.id IN $ids OR t.kind IN ['Import','Export'])
+          AND r.confidence IN ['exact','scoped']
+        RETURN r`, params)
+	if err != nil {
+		return nil, nil, fmt.Errorf("symbol dependencies: %w", err)
+	}
+	uses, err := g.Query(ctx, `
+        MATCH (s)<-[:occurs_in]-(site)-[r:binds_to]->(t)
+        WHERE s.id IN $ids AND (t.id IN $ids OR t.kind IN ['Import','Export'])
+          AND r.confidence IN ['exact','scoped']
+        RETURN s.id AS owner, site.id AS site, r`, params)
+	if err != nil {
+		return nil, nil, fmt.Errorf("reference bindings: %w", err)
+	}
+
+	var edges []dependency
+	pending := map[string]bool{}
+	add := func(e dependency) {
+		edges = append(edges, e)
+		if n, ok := g.Node(e.target); ok && (n.Kind == cg.Import || n.Kind == cg.Export) {
+			pending[e.target] = true
+		}
+	}
+	for _, row := range direct {
+		r := row["r"].(cg.Relation)
+		add(dependency{source: r.Source, target: r.Target, kind: r.Kind, confidence: r.Confidence})
+	}
+	for _, row := range uses {
+		site, _ := g.Node(row["site"].(string))
+		kind := cg.RelationKind(site.ReferenceKind)
+		if !kind.IsDependency() || site.Location == nil {
+			continue
+		}
+		r := row["r"].(cg.Relation)
+		add(dependency{source: row["owner"].(string), target: r.Target, kind: kind, confidence: r.Confidence, site: site.Location})
+	}
+	// Resolve only bindings reached from selected owners, including re-exports.
+	aliases := map[string][]cg.Relation{}
+	for len(pending) > 0 {
+		ids := slices.Sorted(maps.Keys(pending))
+		clear(pending)
+		for _, id := range ids {
+			aliases[id] = nil
+		}
+		rows, err := g.Query(ctx, `
+            MATCH (b)-[r:aliases]->(t)
+            WHERE b.id IN $ids AND r.confidence IN ['exact','scoped']
+            RETURN r, t.kind AS kind`, map[string]any{"ids": ids})
+		if err != nil {
+			return nil, nil, fmt.Errorf("import aliases: %w", err)
+		}
+		for _, row := range rows {
+			r := row["r"].(cg.Relation)
+			aliases[r.Source] = append(aliases[r.Source], r)
+			if _, done := aliases[r.Target]; !done && (row["kind"] == string(cg.Import) || row["kind"] == string(cg.Export)) {
+				pending[r.Target] = true
+			}
+		}
+	}
+	return edges, aliases, nil
+}

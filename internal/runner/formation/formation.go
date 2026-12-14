@@ -1,6 +1,5 @@
 // Package formation turns captured changes and caller policy into Units consumed by
-// Unit Review. It delegates splitting/grouping to repokit and owns review Clue
-// attachment; it does not execute an agent loop.
+// Unit Review. RepoKit splits the edits. Formation groups them and attaches review clues.
 package formation
 
 import (
@@ -23,7 +22,7 @@ type Config struct {
 	OnStep    func(context.Context, GroupingStep)
 	OnGrouped func(GroupingReport)
 	RepoDir   string
-	// Exclude must be pure: it is also consulted when counting selected files for grouping budgets.
+	// Exclude runs before splitting and counting selected files.
 	Exclude         func(change.Change) bool
 	Changes         []change.Change
 	Diff            repokit.DiffReport
@@ -35,7 +34,7 @@ type Config struct {
 	CallChain       bool
 }
 
-// Form delegates repository grouping to repokit before creating review Units.
+// Form partitions the selected edits within review budgets.
 // Clues are gathered only after the final scope is known.
 //
 // +spec=`Each edit has one Fragment identity; review Units can share evidenced imports and preserve explicit grouping limits`
@@ -47,7 +46,7 @@ func Form(config Config) ([]unit.Unit, error) {
 	if tokenLimit <= 0 {
 		tokenLimit = DefaultGroupDiffTokens
 	}
-	units, err := formRepositoryUnits(config, tokenLimit)
+	units, err := formReviewUnits(config, tokenLimit)
 	if err != nil {
 		return nil, err
 	}

@@ -3,14 +3,10 @@
 ## 1. 理念 / 概念
 
 CCR 的 Unit 是一次 run 的评审聚合根，围绕一组相关变更保存 Clue、实际读取的事实和各阶段结果。
-通用的 Change / Fragment / Unit 定义、关系强度及聚合规则由 RepoKit 维护，见
-[Fragment 与 Unit](https://github.com/compforge/repokit/blob/main/docs/units.md)。
-
-RepoKit 负责 `Diff → Fragment → Unit`，提供面向任意调用方的仓库事实与组合方法。
-CCR 先捕获 `Diff`，再向 `FormUnits` 的 `Exclude` 传入评审选择策略；RepoKit 在生成 Fragment / Unit 前排除对应 Change，图、契约和源码工具共用捕获版本。
-`RepoUnit` 是 `repokit.Unit` 的别名，评审 Unit 组合它与 Clue、预算和运行状态。
-CodeGraph 提供组装时使用的代码关系与 namespace 证据。
-CCR 负责选择评审目标、提供 token 预算、将仓库 Unit 适配为评审 Unit，并在范围确定后加载上下文。
+RepoKit 捕获 Diff，提供 Change 和 Fragment 的源码范围、两侧身份与覆盖校验。
+CCR 的 Formation 选择评审目标，调用 `repokit.SplitChange` 拆分每个入选 Change。
+`internal/runner/formation/grouping` 对 Fragment 进行有容量约束的图划分，决定哪些编辑进入同一次 R1。
+Language 负责源码绑定，Formation 在范围确定后收集 Clue。
 共享 import 可以出现在多个评审 Unit 中，目标编辑在唯一 Fragment 目录中校验覆盖。
 
 Project Knowledge 先用 Repository / Component / FileRole 解释文件的稳定项目职责，再把 source 交给
@@ -46,17 +42,26 @@ Unit 自身的项目先验。用户显式 include 仍可提升文件，未被 Co
 Project 分类完成后才进入 formation；Clue 在 Unit scope 最终确定后挂载，避免静态 Component 边界
 替代动态行为边界。Project 只提供事实，是否形成 Unit 仍由 formation 决定。
 
-### 2.2 接入仓库 Unit
+### 2.2 按关系和预算组装 Unit
 
-Formation 调用 RepoKit 的拆分与组装能力，复用当前 run 的前后版本图。库定义 Fragment 类型和
-合并策略；Language 为这些源码范围关联 CCR 的图身份，供契约与邻域查询使用。
+每个 Fragment 在 before 和 after 各自的 CodeGraph 中绑定，匹配路径、声明范围和身份。
+分组只在同一版本内取证。Formation 用参数化 Cypher 查询改动声明之间的 Symbol 直接关系，
+保留导入和导出绑定。文件或目录间的 `depends_on` 不能证明两段编辑直接相关。
+查询超时或超出结果预算时，丢弃本轮不完整的依赖证据，保留编辑并记录 `grouping_query_budget`。
+发生点通过 `occurs_in` 和 `binds_to` 定位依赖，触及改动行的证据优先。
+独立调用同一个未变更函数的两处编辑各自保留，只有实际连接两个编辑的关系才支持依赖合并。
+
+1. 文件内先聚合同一声明的编辑，再处理包含关系和直接依赖。import 按证据附到使用者，允许多个 Unit 共享。
+2. 跨文件按包含、调用和引用等关系合并。容量不足时保留跨 Unit 证据。
+3. 继续合并同文件中的组，优先考虑源码距离近的声明。
+4. 数量仍超限时按最具体的共同 namespace 归并，保留版本和证明路径。目录相邻本身不构成语义归属。
 
 CCR 提供 diff token 计量和合并预算，保留分阶段数量、namespace 证明、预算边界与解析缺口。
 CCR 默认以进入 formation 的不同文件数作为数量软上限；`--max-units` 为正数时取两者的较小值，
 为零时沿用文件数。用户配置可以收紧上限，不能把默认上限抬高。
 同一声明、caller/callee 等明确关系在容量允许时尽量合并，不因数量低于上限而停止；同文件小组继续归并，
 数量上限只决定是否需要 namespace 等更弱的兜底归并。大小预算可能使结果超限，此时保留全部改动并报告边界。
-Session 的 grouping 阶段记录库调用的实际耗时，后续 review 状态仍由 CCR 管理。
+Session 的 grouping 阶段记录片段拆分和分组耗时，后续 review 状态仍由 CCR 管理。
 
 聚合完成后，CCR 跳过前后两侧 element counts 满足 `import count == total count` 的 Unit，包含空 counts；
 混有代码、unknown 或 whitespace 的 Unit 保留。RepoKit 的完整编辑覆盖不变，过滤数量记录在
@@ -131,7 +136,7 @@ ContextItems 和消息 token 估算；估算不包含工具 schema，也不是 p
 ### 3.1 稳定身份连接 diff、源码和契约
 
 路径和短函数名不足以跨文件、重命名和依赖建立关系。语言层提供稳定 `symbol-id`；作者声明的
-契约另保留可跨仓匹配的 `fqn`。Fragment 与 Unit 的目标身份复用 RepoKit 的版本、源码范围与补丁身份，成员顺序不改变 Unit 身份。
+契约另保留可跨仓匹配的 `fqn`。Fragment ID 由 RepoKit 根据版本、源码范围与补丁派生。CCR 使用排序后的 Fragment ID 生成 Unit ID。
 Clue 按源码身份连接；PR comments 按 PR 归属共享给 R1/R2，评论 anchor 只作为导航线索，不决定可见范围。
 
 身份解析失败表示 `unknown`，不能用猜测的同名符号替代。这是防止“上下文看似丰富、实际属于
@@ -184,7 +189,7 @@ Unit 设计同时影响召回、准确率和成本，至少应观察：
 
 ## References
 
-- [RepoKit Fragment 与 Unit](https://github.com/compforge/repokit/blob/main/docs/units.md) — 通用变更模型、关系优先级与分阶段聚合
+- [RepoKit Fragment](https://github.com/compforge/repokit/blob/main/docs/fragments.md) — 变更拆分与编辑覆盖
 
 - [`AGENTS.md`](../AGENTS.md) — CCR 总体主链路与领域边界
 - [`project.md`](project.md) — Repository、Component、FileRole 与项目事实投影

@@ -3,6 +3,7 @@ package formation
 import (
 	cg "github.com/compforge/codegraph"
 	"github.com/qiankunli/case-code-review/internal/language"
+	"github.com/qiankunli/case-code-review/internal/runner/formation/grouping"
 )
 
 type GroupingMerge struct {
@@ -21,9 +22,10 @@ type GroupingStep struct {
 }
 
 type GroupingReport struct {
-	InitialUnits  int            `json:"initial_units"`
-	MaxUnits      int            `json:"max_units"`
-	FinalUnits    int            `json:"final_units"`
-	LimitExceeded bool           `json:"limit_exceeded"`
-	Steps         []GroupingStep `json:"steps"`
+	Diagnostics   []grouping.Diagnostic `json:"diagnostics,omitempty"`
+	InitialUnits  int                   `json:"initial_units"`
+	MaxUnits      int                   `json:"max_units"`
+	FinalUnits    int                   `json:"final_units"`
+	LimitExceeded bool                  `json:"limit_exceeded"`
+	Steps         []GroupingStep        `json:"steps"`
 }

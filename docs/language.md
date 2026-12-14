@@ -88,7 +88,7 @@ Outline 不能代替读取源码验证行为。上游拒绝输出或解析失败
 不同用途承担不同的错误成本：
 
 - Repo map 对 CodeGraph 关系做按 diff 个性化的排序，可以使用低置信候选；它只是后续阅读的提示。
-- caller/callee 契约消费声明间的 `Exact/Scoped` calls；Unit 分组由 RepoKit 消费具体依赖并提供分组证据，CCR 不另构一套连接。
+- caller/callee 契约消费声明间的 `Exact/Scoped` calls；CCR Formation 使用同一版本的依赖和源码位置生成 Unit 分组证据。
   Repo map 消费 `IsDependency()` 关系，保留读写、类型、捕获、资源、别名与继承语义；occurrence 和 `binds_to` 导航不重复计入排名。
 - used 契约按 diff 对应版本的增加行或删除行定位具体 occurrence，沿 `binds_to` 与 `aliases` 读取声明或显式导入绑定；
   usage 反向遍历同一链路，并按源码行去重。必要环节均须达到 `Scoped`，不按裸名字匹配 catalog。

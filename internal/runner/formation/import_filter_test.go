@@ -44,7 +44,7 @@ func TestSkipFinalImportOnlyUnits(t *testing.T) {
 func TestUnknownUnitsRemainReviewable(t *testing.T) {
 	changes := []change.Change{addedFile("data.txt", "unclassified content\n")}
 	us, err := Form(Config{Changes: changes})
-	if err != nil || len(us) != 1 || !us[0].Repo.Counts.Only(repokit.ElementUnknown) {
+	if err != nil || len(us) != 1 || !us[0].Counts.Only(repokit.ElementUnknown) {
 		t.Fatalf("units=%+v err=%v", us, err)
 	}
 	assertCoverage(t, changes, us)
