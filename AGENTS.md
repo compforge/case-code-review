@@ -27,7 +27,7 @@ internal/
   material/          在 CodeGraph 的通用材料分类上追加 CCR 标签
   language/          将 CodeGraph 图适配为评审需要的源码身份、范围和关系
   unit/              适配 RepoKit Unit，汇集 Clue、证据快照与阶段结果
-  harness/           通过 AgentGo 运行单次 Execution，管理消息、工具、预算与事件
+  harness/           通过 PiG 运行单次 Execution，管理消息、工具、预算与事件
   recording/         保存 Review 业务产物、Operation 和原生 Session 的关联
   viewer/            从录制事实投影 Review、Job 和 Session
   llm/               模型连接配置、token 预算与估算

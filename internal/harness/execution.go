@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,7 +35,7 @@ const (
 
 // ExecutionSpec is the immutable input for one Harness execution.
 //
-// +spec=`Messages contains full AgentMessages; Harness must not pre-project them before AgentGo ContextManager requests compaction`
+// +spec=`Messages contains full AgentMessages; Harness must not pre-project them before the request boundary`
 // +case:id=full_messages_enter_harness,desc=`execution starts with compactable domain messages`,expect=`first unconstrained model request sees full content and Raw remains full after later compaction`
 type ExecutionSpec struct {
 	// SessionCodecOptions register caller-owned message representations. The Session protocol remains AgentGo-owned.
@@ -45,8 +44,8 @@ type ExecutionSpec struct {
 	Model               string
 	Messages            []agentgo.AgentMessage
 	ToolDefs            []llm.ToolDef
-	// ToolGroup binds a caller-owned group to this execution and its middleware.
-	ToolGroup           agentgo.ToolGroup
+	// CodeMode grants a shared sandbox the current execution's read-only tools.
+	CodeMode            *CodeMode
 	Tools               *tool.Registry
 	ToolHandler         ToolHandler
 	Session             *recording.Review
@@ -57,7 +56,7 @@ type ExecutionSpec struct {
 	MaxTurns            int
 	MaxTokens           int // output limit for one completion
 	ReasoningEffort     string
-	MaxLengthRecoveries *int // nil retains AgentGo default; zero disables continuations
+	MaxLengthRecoveries *int // nil permits three recoveries; zero disables continuations
 	ContextWindow       int  // input limit after reserving output capacity
 	FileDedupEnabled    bool
 	FileEvictEnabled    bool
@@ -136,7 +135,7 @@ type Execution struct {
 	wrapUpAllowed        map[string]bool
 	wrapUpResultAccepted atomic.Bool
 	// wrapUpRequestCount advances once per logical model call after wrap-up.
-	// AgentGo retries retain the attempt coordinate, so retries do not consume the
+	// Model retries retain the attempt coordinate, so retries do not consume the
 	// single corrective request.
 	wrapUpRequestCount atomic.Int32
 	// wrapUpFinalTurnGranted bounds a model that ignores the hard close: after
@@ -149,9 +148,6 @@ type Execution struct {
 	completed atomic.Bool
 	summary   *agentgo.RunSummary
 	runErr    error
-
-	contextMu       sync.Mutex
-	contextMessages []agentgo.AgentMessage
 }
 
 // NewExecution validates and assembles one isolated Harness execution.
@@ -166,6 +162,10 @@ func NewExecution(spec ExecutionSpec) (*Execution, error) {
 	// The execution owns its input snapshot; later caller mutations cannot
 	// change a run that has already been assembled.
 	spec.Messages = rawMessages(spec.Messages)
+	// PiG treats zero as unlimited. Keep the existing CCR safety ceiling.
+	if spec.MaxTurns <= 0 {
+		spec.MaxTurns = 100
+	}
 	e := &Execution{
 		id:                uuid.V4(),
 		spec:              spec,
@@ -193,8 +193,8 @@ func NewExecution(spec ExecutionSpec) (*Execution, error) {
 	e.contextManager = newContextManager(spec, spec.ChatModel)
 	e.turns = newTurnController(spec)
 	e.tools = adaptTools(spec.ToolDefs, spec.Tools, &e.completed, e.completionTool)
-	if spec.ToolGroup != nil {
-		e.tools = append(e.tools, spec.ToolGroup)
+	if spec.CodeMode != nil {
+		e.tools = append(e.tools, spec.CodeMode)
 	}
 	if len(spec.WrapUpAllowedTools) > 0 {
 		e.wrapUpAllowed = make(map[string]bool, len(spec.WrapUpAllowedTools))
@@ -219,7 +219,7 @@ func rawMessages(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
 // Run drives the Execution to one terminal result. An Execution is single-use:
 // reusing it would mix recorder, context, and completion state across loops.
 // +spec=`Only an expired exploration child request may resume once for wrap-up; caller cancellation, hard deadlines and provider errors remain terminal`
-// +why=`The committed AgentGo state preserves accepted results and spent turns while a fresh run namespace keeps failed and recovery requests distinct`
+// +why=`The committed Lane state preserves accepted results and spent turns while a fresh run namespace keeps failed and recovery requests distinct`
 func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 	if !e.started.CompareAndSwap(false, true) {
 		return ExecutionResult{}, fmt.Errorf("harness: execution has already run")
@@ -240,34 +240,9 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 	startedAt := time.Now()
 	ctx, timing := e.beginOperations(ctx, startedAt)
 	e.bindRun(timing)
-	config := agentgo.LoopConfig{
-		Model:                    e.model,
-		MaxTurns:                 e.spec.MaxTurns,
-		ThinkingLevel:            agentgo.ThinkingLevel(e.spec.ReasoningEffort),
-		MaxLengthRecoveries:      e.spec.MaxLengthRecoveries,
-		ContextManager:           e.contextManager,
-		Project:                  e.contextManager.Project,
-		CompactAt:                e.contextManager.compactAt,
-		MaxInputTokens:           e.contextManager.window,
-		ToolResultMessageFactory: e.toolResultMessage,
-		CommitContext:            e.replaceContext,
-		CommitMessage:            e.appendContext,
-		BeforeTurn:               e.beforeTurn,
-		StopAfterTool:            e.shouldStopAfterTool,
-		StopGuard:                e.stopGuard,
-		ModelExecutor:            e.newModelExecutor(timing, e.observeModelRequest),
-		ToolMiddlewares:          []agentgo.ToolMiddleware{timing.tool, e.artifactMiddleware(), e.toolMiddleware()},
-	}
-
-	config.InitialState = session.state
-	history := session.state.Messages
-	initial, _ := normalizeContextMessages(append(append([]agentgo.AgentMessage(nil), history...), e.spec.Messages...))
-	config.InitialState.Artifacts = mergeArtifacts(session.state.Artifacts, msg.Artifacts(initial))
-	e.replaceContext(agentgo.ContextCommitResult{Messages: history})
-	e.contextManager.Sync(history)
-	end := e.consumeRun(ctx, timing, e.runID(), config, func(config agentgo.LoopConfig) <-chan agentgo.Event {
-		return agentgo.AgentLoop(ctx, e.spec.Messages, agentgo.AgentContext{Messages: history, Tools: e.tools}, config)
-	})
+	state := session.state
+	state.Progress = agentgo.RunProgress{}
+	end := e.runPi(ctx, timing, e.runID(), state, e.spec.Messages)
 	if errors.Is(e.runErr, errExplorationExpired) && ctx.Err() == nil && end.State != nil {
 		e.closeRun()
 		e.turns.finishExploration(ctx)
@@ -277,9 +252,7 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 				"completed_turns": end.State.Progress.CompletedTurns, "reason": e.runErr.Error(),
 			})
 		}
-		state := *end.State
-		state.Progress.NextTurn = true
-		config.InitialState = state
+		state = *end.State
 		e.runErr = nil
 		e.beginRun()
 		runID := e.runID()
@@ -290,9 +263,7 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 		if timing != nil {
 			timing.runID = runID
 		}
-		end = e.consumeRun(ctx, timing, runID, config, func(config agentgo.LoopConfig) <-chan agentgo.Event {
-			return agentgo.AgentLoopContinue(ctx, agentgo.AgentContext{Messages: state.Messages, Tools: e.tools}, config)
-		})
+		end = e.runPi(ctx, timing, runID, state, nil)
 	}
 	if end.State != nil {
 		session.retain(*end.State)
@@ -310,39 +281,6 @@ func (e *Execution) Run(ctx context.Context) (ExecutionResult, error) {
 	result.Duration = time.Since(startedAt)
 	timing.finish(result, err)
 	return result, err
-}
-
-// consumeLoop keeps the Harness lifecycle open across the optional wrap-up
-// continuation. Failed physical calls remain in the Session and operation.
-func (e *Execution) consumeLoop(events <-chan agentgo.Event, timing *executionOperations, runID string) agentgo.Event {
-	var end agentgo.Event
-	for event := range events {
-		if e.localRun != nil && e.recordingErr == nil {
-			e.recordingError(e.localRun.Record(recordableEvent(event)))
-		}
-		timing.observe(event)
-		switch event.Type {
-		case agentgo.EventError:
-			if event.Err != nil {
-				e.runErr = event.Err
-			}
-			if errors.Is(event.Err, errExplorationExpired) {
-				continue
-			}
-		case agentgo.EventToolExecEnd:
-			emitExecutionEvent(e.spec.Events, e.recorder, event, runID)
-			if event.Tool != tool.TaskDone.Name() {
-				e.recorder.finishTool(event.ToolID)
-			}
-			continue
-		case agentgo.EventAgentEnd:
-			e.summary = event.Summary
-			end = event
-			continue
-		}
-		emitExecutionEvent(e.spec.Events, e.recorder, event, runID)
-	}
-	return end
 }
 
 func (e *Execution) modelMiddleware() agentgo.ModelMiddleware {
@@ -372,7 +310,7 @@ func (e *Execution) modelMiddleware() agentgo.ModelMiddleware {
 	}
 }
 
-// beforeTurn commits mode reminders through the native hook, preserving the
+// beforeTurn commits mode reminders through PiG request preparation, preserving the
 // static system/tool prefix and keeping the actual instruction in the transcript.
 func (e *Execution) beforeTurn(ctx context.Context, turn agentgo.BeforeTurnContext) ([]agentgo.AgentMessage, error) {
 	messages, err := e.turns.BeforeTurn(ctx, turn)
@@ -381,9 +319,6 @@ func (e *Execution) beforeTurn(ctx context.Context, turn agentgo.BeforeTurnConte
 	}
 	if len(e.wrapUpAllowed) > 0 && e.wrapUpRequestCount.Load() > 0 && !e.wrapUpFinalTurnGranted.Load() {
 		messages = append(messages, msg.FixedText("user", e.finalWrapUpPrompt()))
-	}
-	if err := msg.RegisterArtifacts(turn.Artifacts, messages); err != nil {
-		return nil, err
 	}
 	return messages, nil
 }
@@ -454,13 +389,6 @@ func (e *Execution) stopGuard(_ context.Context, stop agentgo.StopInfo) agentgo.
 	return agentgo.StopDecision{Allow: true}
 }
 
-func (e *Execution) toolResultMessage(call agentgo.ToolCall, result agentgo.ToolResult) agentgo.AgentMessage {
-	if message, ok := result.Details.(agentgo.AgentMessage); ok {
-		return message
-	}
-	return decodeToolMessage(call, result)
-}
-
 func decodeToolMessage(call agentgo.ToolCall, result agentgo.ToolResult) agentgo.AgentMessage {
 	var args map[string]any
 	_ = json.Unmarshal(call.Args, &args)
@@ -469,26 +397,6 @@ func decodeToolMessage(call agentgo.ToolCall, result agentgo.ToolResult) agentgo
 		Content: string(result.Content), IsError: result.IsError, Timestamp: time.Now(),
 	})
 	return decoded
-}
-
-func (e *Execution) appendContext(message agentgo.AgentMessage) error {
-	e.contextMu.Lock()
-	defer e.contextMu.Unlock()
-	e.contextMessages = append(e.contextMessages, message)
-	return nil
-}
-
-func (e *Execution) replaceContext(result agentgo.ContextCommitResult) error {
-	e.contextMu.Lock()
-	defer e.contextMu.Unlock()
-	e.contextMessages = append([]agentgo.AgentMessage(nil), result.Messages...)
-	return nil
-}
-
-func (e *Execution) contextSnapshot() []agentgo.AgentMessage {
-	e.contextMu.Lock()
-	defer e.contextMu.Unlock()
-	return append([]agentgo.AgentMessage(nil), e.contextMessages...)
 }
 
 func (e *Execution) toolMiddleware() agentgo.ToolMiddleware {
@@ -660,7 +568,7 @@ func (e *Execution) finish(ctx context.Context) (ExecutionResult, error) {
 		return result, e.runErr
 	}
 	if e.summary == nil {
-		err := fmt.Errorf("harness: agentgo ended without a run summary")
+		err := fmt.Errorf("harness: PiG ended without a run summary")
 		result.State = OutcomeLLMError
 		result.Reason = err.Error()
 		return result, err

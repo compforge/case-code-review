@@ -27,7 +27,7 @@ type tokenAllowance interface {
 
 // turnController owns per-turn injections and convergence state. ContextManager
 // only projects and compacts messages; business-neutral turn timing belongs to
-// the Execution lifecycle exposed by AgentGo's BeforeTurn hook.
+// the Execution lifecycle at PiG's PrepareRequest boundary.
 type turnController struct {
 	maxTurns       int
 	wrapUpAfter    int

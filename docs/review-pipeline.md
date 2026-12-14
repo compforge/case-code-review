@@ -99,7 +99,7 @@ receipt 是完整性机制，不是主流程中的领域对象。它随 Assessme
 
 当前一次 Review 2 execution 只负责一个 Hypothesis。模型判断完成后应立即调用
 `submit_assessment`。Harness 只在当前 Hypothesis 的 Assessment 通过解析和领域校验后接受完成；合法
-提交由 AgentGo 作为 terminal tool 结束 execution，不再额外调用 `task_done`。Assessment 被接受后立即
+提交由 Harness 在 PiG 的 FinishTurn 中确认并结束 execution，不再额外调用 `task_done`。Assessment 被接受后立即
 进入确定性 Trial，不等待同 Lane 的后续 Hypothesis 或其它 Review 1。无效提交只返回修正提示，loop
 继续运行。
 
@@ -177,7 +177,7 @@ running
   └─ deadline / provider failure ─▶ incomplete（已接受结果保留）
 ```
 
-AgentGo `BeforeTurn` / `ModelMiddleware` 提供 turn 与模型调用边界，Harness `Execution` 负责
+PiG `PrepareRequest` 和模型 `ModelMiddleware` 提供 turn 与模型调用边界，Harness `Execution` 负责
 wrap-up、调用约束、StopGuard 和停止状态；Runner 的 `HypothesisHook` 只负责单个结果的校验与接收。
 三层都不互相偷走职责。Unit Review 允许无成熟 Hypothesis 时自然结束，因此不会强制工具调用；需要
 terminal tool 的执行在 wrap-up 阶段由 Harness 检查是否成功完成。
@@ -335,7 +335,7 @@ Harness 做无损归一化。若同类输入反复表达一种现有参数无法
 把“未找到”用于判断。Trajectory eval 分开统计有效空结果、空 scope、执行失败与重复空搜，避免为了
 提高非空率而鼓励无意义的宽泛查询。
 
-每次调用模型前，Execution 通过 AgentGo `BeforeTurn` 在持久 conversation 上追加本轮控制消息，随后
+每次调用模型前，Execution 通过 PiG `PrepareRequest` 在持久 conversation 上追加本轮控制消息，随后
 ContextManager 做统一投影：
 
 ```text

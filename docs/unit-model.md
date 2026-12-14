@@ -105,7 +105,7 @@ Unit
 事实按其真实形状追加到 Unit：文件内容是 `FileSnapshot`，额外变更切片是 `DiffSnapshot`，检索输出是
 `SearchResult`；Unit 自身目标 diff 仍只来自 Fragment，避免重复事实源。Review Messages 是这些完整
 事实到 Execution 的投影。Artifact 为运行中的材料及业务数据提供独立身份，消息表达出现位置与用途；
-具体关联和使用策略由 CCR 决定，Unit 继续持有评审事实与结果。AgentGo 管理 Artifact 容器生命周期。
+具体关联和使用策略由 CCR 决定，Unit 继续持有评审事实与结果。Harness 在 LoopSession 内维护 Artifact 的生命周期。
 
 Review 2 先复用形成 Hypothesis 时 Unit 已保留的事实，只为缺失事实继续读取。
 Trial 从同一 Unit 取得 Hypothesis、Assessment、receipt 和必要快照。

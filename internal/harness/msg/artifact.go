@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/compforge/agentgo"
 )
@@ -126,15 +129,66 @@ func Artifacts(messages []agentgo.AgentMessage) []agentgo.Artifact {
 	return values
 }
 
-func RegisterArtifacts(manager agentgo.ArtifactManager, messages []agentgo.AgentMessage) error {
-	for _, value := range Artifacts(messages) {
-		// Immutable content IDs make duplicate registration safe, including parallel
-		// tools. Never read-modify-write a shared file record and lose another range.
-		if err := manager.AddArtifact(value, false); err != nil && !errors.Is(err, agentgo.ErrArtifactExists) {
-			return err
-		}
+// MaterialSet is the run-local inventory shared by projection and the session
+// codec. Each compaction gets a private copy so a rejected rewrite cannot
+// publish material to the next request.
+type MaterialSet struct {
+	mu   sync.RWMutex
+	byID map[string]agentgo.Artifact
+}
+
+func NewMaterialSet(initial []agentgo.Artifact) *MaterialSet {
+	set := &MaterialSet{byID: make(map[string]agentgo.Artifact, len(initial))}
+	for _, v := range initial {
+		set.byID[v.ID()] = v
 	}
+	return set
+}
+
+// Observe merges immutable, content-addressed material from committed messages.
+func (m *MaterialSet) Observe(messages []agentgo.AgentMessage) {
+	values := Artifacts(messages)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, v := range values {
+		m.byID[v.ID()] = v
+	}
+}
+
+func (m *MaterialSet) AddArtifact(v agentgo.Artifact, overwrite bool) error {
+	if v == nil {
+		return errors.New("missing review material")
+	}
+	id := v.ID()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !overwrite && m.byID[id] != nil {
+		return agentgo.ErrArtifactExists
+	}
+	m.byID[id] = v
 	return nil
+}
+func (m *MaterialSet) GetArtifact(id string) (agentgo.Artifact, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	v, ok := m.byID[id]
+	return v, ok
+}
+func (m *MaterialSet) DeleteArtifact(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.byID[id]
+	delete(m.byID, id)
+	return ok
+}
+func (m *MaterialSet) ListArtifacts() []agentgo.Artifact {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]agentgo.Artifact, 0, len(m.byID))
+	for _, k := range slices.Sorted(maps.Keys(m.byID)) {
+		out = append(out, m.byID[k])
+	}
+	return out
 }
 
 // Registered observations establish identity; each TransformSource invocation

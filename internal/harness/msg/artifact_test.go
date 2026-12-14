@@ -1,8 +1,6 @@
 package msg
 
 import (
-	"context"
-	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -13,19 +11,11 @@ import (
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
 
-func withSourceManager(t *testing.T, messages []agentgo.AgentMessage, check func(agentgo.ArtifactManager)) {
+func withSourceManager(t *testing.T, messages []agentgo.AgentMessage, check func(*MaterialSet)) {
 	t.Helper()
-	stop := errors.New("initialization-only test")
-	agent := agentgo.NewAgent(agentgo.WithBeforeRun(func(_ context.Context, run agentgo.BeforeRunContext) error {
-		if err := RegisterArtifacts(run.Artifacts, messages); err != nil {
-			return err
-		}
-		check(run.Artifacts)
-		return stop
-	}))
-	if err := agent.Prompt(t.Context(), "test"); !errors.Is(err, stop) {
-		t.Fatal(err)
-	}
+	manager := NewMaterialSet(nil)
+	manager.Observe(messages)
+	check(manager)
 }
 
 func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
@@ -66,7 +56,7 @@ func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
 func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 	a, b := sourceFile("a.go", 1, 20), sourceFile("a.go", 10, 30)
 	input := []agentgo.AgentMessage{a, b}
-	withSourceManager(t, input, func(manager agentgo.ArtifactManager) {
+	withSourceManager(t, input, func(manager *MaterialSet) {
 		project := func(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
 			return TransformSource(agentgo.ProjectInput{Messages: messages, Artifacts: manager})
 		}
@@ -101,13 +91,11 @@ func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 func TestSourceRegistrationHandlesSearchAndConcurrentReads(t *testing.T) {
 	file := sourceFile("a.go", 1, 3)
 	search := FromLLM(LLMToolResult{Tool: CodeSearchToolName, ToolCallID: "search", Arguments: map[string]any{"searches": []any{map[string]any{"query": "line"}}}, Content: tool.MergeCodeSearchResults([]string{"File: a.go\nMatch lines: 1\n1|line 1\nContext:\nLINE_RANGE: 1-3\n1|line 1\n2|line 2\n3|line 3"})})
-	withSourceManager(t, nil, func(manager agentgo.ArtifactManager) {
+	withSourceManager(t, nil, func(manager *MaterialSet) {
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
-				if err := RegisterArtifacts(manager, []agentgo.AgentMessage{file, search}); err != nil {
-					t.Error(err)
-				}
+				manager.Observe([]agentgo.AgentMessage{file, search})
 			})
 		}
 		wg.Wait()

@@ -32,7 +32,7 @@ Unit debrief / 最终 Completion 决定完成状态；操作返回成功、Revie
 ## 1. Review 业务日志与局部 Session
 
 `internal/recording.Review` 只管理业务元数据、产物、scope 计数和录制文件生命周期，
-不保留全局对话历史。Review 不支持恢复中断的整体执行；局部 loop 的 Session 能力归 AgentGo。
+不保留全局对话历史。Review 不支持恢复中断的整体执行；局部循环由 PiG 调度，Harness 将执行事实写入兼容的 AgentGo Session。
 同一 R2 Lane 保留上下文的连续 Execution 复用一个 Session，每次调用 loop 创建新的 Run。
 探索超时后的收卷也创建新的 Run，避免与失败尝试混淆。
 
@@ -182,7 +182,7 @@ JSONL 的 `elapsed_ms` 仍表示记录落盘顺序，Operation 的源头时间�
 请求结果由请求调用方决定：fallback 成功可使请求成功，同时保留失败的 provider attempt。Review
 终态表示 Runner 是否正常返回，不替代领域 coverage、Execution outcome 或 Trial 结论。缺失结束事实的
 stage 保留 running，Viewer 明确显示 incomplete；即使整轮已返回，也不补造子阶段成功。取消后尽力刷新
-已经收到的事实；AgentGo 取消时未投递的事件和进程异常退出造成的缺口不能推断成成功。
+已经收到的事实；执行取消时未投递的事件和进程异常退出造成的缺口不能推断成成功。
 
 Viewer 按 Unit Job 和完整原生 Session 展示同一批操作与调用。ATIF 每个原生 Session 一条 Trajectory，
 连续 Lane 的多次 Execution 保留在同一条 Trajectory 内；业务 Operation 不决定新的 Session 边界。

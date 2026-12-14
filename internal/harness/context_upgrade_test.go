@@ -83,8 +83,25 @@ func TestZoneCompactionReceivesStagedArtifactsAndPublishesAcceptedEvent(t *testi
 	for _, fail := range []bool{false, true} {
 		t.Run(map[bool]string{false: "accepted", true: "failed"}[fail], func(t *testing.T) {
 			failure := errors.New("archive failed")
-			manager := newContextManager(ExecutionSpec{ContextWindow: 400}, nil)
-			calls, models, commits, compactEvents := 0, 0, 0, 0
+			calls, compactEvents := 0, 0
+			client := &scriptedClient{responses: []*agentgo.LLMResponse{textResponse("ready")}}
+			session := &LoopSession{state: agentgo.AgentState{Artifacts: []agentgo.Artifact{testMaterialArtifact("retained")}}}
+			defer session.Close()
+			execution, err := NewExecution(ExecutionSpec{
+				ChatModel: client, LoopSession: session, ContextWindow: 400, NaturalCompletion: true, MaxTurns: 1,
+				Messages: []agentgo.AgentMessage{msg.FixedText("user", "review"), msg.Text("user", strings.Repeat("source evidence ", 600))},
+				Events: EventSinkFunc(func(ev ExecutionEvent) {
+					if ev.Type == EventContextCompacted {
+						compactEvents++
+						if !ev.Compaction.Committed {
+							t.Error("event reports unaccepted compaction")
+						}
+					}
+				}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
 			stage := contextCompactorFunc(func(_ context.Context, input agentgo.CompactInput, _ agentgo.CompactReason) (*agentgo.HistoryReplacement, error) {
 				calls++
 				if _, ok := input.Artifacts.GetArtifact("test:retained"); !ok {
@@ -98,54 +115,22 @@ func TestZoneCompactionReceivesStagedArtifactsAndPublishesAcceptedEvent(t *testi
 				}
 				return &agentgo.HistoryReplacement{Start: 1, End: 2, Messages: []agentgo.AgentMessage{agentgo.UserMsg("archived")}}, nil
 			})
-			manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{ContextWindow: 400, ReserveTokens: 80,
-				Compactor: stage,
-			})
-			var final *agentgo.AgentState
-			for event := range agentgo.AgentLoop(t.Context(), []agentgo.AgentMessage{msg.FixedText("user", "review"), msg.NewFile("old.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}, agentgo.AgentContext{}, agentgo.LoopConfig{
-				ContextManager: manager, InitialState: agentgo.AgentState{Artifacts: []agentgo.Artifact{testMaterialArtifact("retained")}},
-				CommitContext: func(result agentgo.ContextCommitResult) error {
-					commits++
-					if len(result.Artifacts) != 2 || result.Compaction == nil || result.Compaction.Committed {
-						t.Errorf("invalid candidate: %+v", result)
-					}
-					return nil
-				},
-				ModelExecutor: agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{Middlewares: []agentgo.ModelMiddleware{func(_ context.Context, execution agentgo.ModelExecution, _ agentgo.ModelExecuteFunc) (agentgo.ModelResult, error) {
-					models++
-					if _, ok := execution.Artifacts.GetArtifact("test:archive"); !ok {
-						t.Error("accepted material absent from model call")
-					}
-					return agentgo.ModelResult{Message: agentgo.Message{Role: agentgo.RoleAssistant, StopReason: agentgo.StopReasonStop}}, nil
-				}}}),
-			}) {
-				if event.Type == agentgo.EventContextCompacted {
-					compactEvents++
-					if !event.Compaction.Committed {
-						t.Error("event reports unaccepted compaction")
-					}
-				}
-				if event.Type == agentgo.EventAgentEnd {
-					final = event.State
-					if fail {
-						if !errors.Is(event.Err, failure) {
-							t.Errorf("error=%v", event.Err)
-						}
-					} else if event.Err != nil {
-						t.Error(event.Err)
-					}
-				}
+			execution.contextManager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{ContextWindow: 400, ReserveTokens: 80, Compactor: stage})
+			_, err = execution.Run(t.Context())
+			if calls != 1 {
+				t.Fatalf("compactions=%d", calls)
 			}
+			artifacts := msg.NewMaterialSet(session.state.Artifacts)
+			_, accepted := artifacts.GetArtifact("test:archive")
 			if fail {
-				if calls != 1 || models != 0 || commits != 0 || compactEvents != 0 || final == nil || len(final.Artifacts) != 1 {
-					t.Fatalf("failed preparation leaked: calls=%d models=%d commits=%d events=%d final=%+v", calls, models, commits, compactEvents, final)
+				if !errors.Is(err, failure) || len(client.Requests()) != 0 || compactEvents != 0 || accepted {
+					t.Fatalf("failed preparation leaked: err=%v requests=%d events=%d accepted=%t", err, len(client.Requests()), compactEvents, accepted)
 				}
 				return
 			}
-			if calls != 1 || models != 1 || commits != 1 || compactEvents != 1 || final == nil || len(final.Artifacts) != 2 {
-				t.Fatalf("calls=%d models=%d commits=%d events=%d final=%+v", calls, models, commits, compactEvents, final)
+			if err != nil || len(client.Requests()) != 1 || compactEvents != 1 || !accepted || !strings.Contains(requestText(client.Requests()[0]), "archived") {
+				t.Fatalf("err=%v requests=%d events=%d accepted=%t", err, len(client.Requests()), compactEvents, accepted)
 			}
-
 		})
 	}
 }

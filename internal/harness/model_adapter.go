@@ -81,7 +81,7 @@ func normalizeResponse(response *agentgo.LLMResponse, tools []agentgo.ToolSpec) 
 	return message, nil
 }
 
-// canonicalToolArguments repairs only lossless schema drift before AgentGo
+// canonicalToolArguments repairs only lossless schema drift before PiG
 // validates the call. Empty, malformed, or semantically incomplete arguments
 // remain errors for the model to correct on its next turn.
 func canonicalToolArguments(name string, raw json.RawMessage, parameters map[string]any) json.RawMessage {

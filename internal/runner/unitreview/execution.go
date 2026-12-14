@@ -12,7 +12,6 @@ import (
 
 	"github.com/compforge/agentgo"
 	"github.com/compforge/agentgo/codec"
-	"github.com/compforge/agentgo/tools/codemode"
 
 	"github.com/qiankunli/case-code-review/internal/harness"
 	"github.com/qiankunli/case-code-review/internal/harness/board"
@@ -49,7 +48,7 @@ type Executor struct {
 	model                   string
 	reasoningEffort         string
 	tools                   *tool.Registry
-	codeMode                *codemode.Tool
+	codeMode                *harness.CodeMode
 	toolDefs                []llm.ToolDef
 	session                 *recording.Review
 	handler                 harness.ToolHandler
@@ -146,7 +145,7 @@ func (e *Executor) OpenCodeMode(ctx context.Context) error {
 	if len(children) == 0 {
 		return nil
 	}
-	group, err := codemode.New(ctx, codemode.Limits{}, children...)
+	group, err := harness.NewCodeMode(children)
 	if err != nil {
 		return fmt.Errorf("initialize R1 code mode: %w", err)
 	}
@@ -158,7 +157,7 @@ func (e *Executor) CloseCodeMode(ctx context.Context) error {
 	if e.codeMode == nil {
 		return nil
 	}
-	err := e.codeMode.Close(ctx)
+	err := e.codeMode.Close()
 	e.codeMode = nil
 	return err
 }
@@ -211,7 +210,7 @@ func (e *Executor) Run(
 		CompressionPrefixPrompt: e.compressionPrompt,
 	}
 	if e.codeMode != nil {
-		spec.ToolGroup = e.codeMode
+		spec.CodeMode = e.codeMode
 	}
 	execution, err := harness.NewExecution(spec)
 	if err != nil {

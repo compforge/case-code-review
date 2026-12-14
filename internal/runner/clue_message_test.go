@@ -1,16 +1,15 @@
 package runner
 
 import (
-	"context"
-	"errors"
-	"github.com/qiankunli/case-code-review/internal/harness/msg"
-	"github.com/qiankunli/case-code-review/internal/unit"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/compforge/agentgo"
 	"github.com/compforge/agentgo/codec"
+
+	"github.com/qiankunli/case-code-review/internal/harness/msg"
+	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
 func TestClueMessageProjectionRetainsProvenanceAndRebuildsCoverage(t *testing.T) {
@@ -95,17 +94,9 @@ func newDocClueMessage(ref, snapshot, label, text string) *ClueMessage {
 
 func withClueManager(t *testing.T, messages []agentgo.AgentMessage, check func(agentgo.ArtifactManager)) {
 	t.Helper()
-	stop := errors.New("initialization-only test")
-	agent := agentgo.NewAgent(agentgo.WithBeforeRun(func(_ context.Context, run agentgo.BeforeRunContext) error {
-		if err := msg.RegisterArtifacts(run.Artifacts, messages); err != nil {
-			return err
-		}
-		check(run.Artifacts)
-		return stop
-	}))
-	if err := agent.Prompt(t.Context(), "test"); !errors.Is(err, stop) {
-		t.Fatal(err)
-	}
+	manager := msg.NewMaterialSet(nil)
+	manager.Observe(messages)
+	check(manager)
 }
 
 func TestClueMessageRetainsKindAndDomainPolicy(t *testing.T) {

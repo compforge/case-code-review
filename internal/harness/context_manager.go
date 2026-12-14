@@ -24,7 +24,6 @@ type contextManager struct {
 	compactAt    int
 	dedupEnabled bool
 	engine       *agentcontext.ContextEngine
-	compactor    agentgo.Compactor
 
 	mu             sync.Mutex
 	usage          *agentgo.ContextUsage
@@ -59,11 +58,10 @@ func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextMana
 	if window > 0 && model != nil {
 		reserve := max(window/5, 1)
 		manager.compactAt = max(1, window-reserve)
-		manager.compactor = newContextCompactor(spec, model, window, reserve)
 		manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{
 			ContextWindow: window,
 			ReserveTokens: reserve,
-			Compactor:     manager.compactor,
+			Compactor:     newContextCompactor(spec, model, window, reserve),
 		})
 	}
 	return manager
@@ -71,9 +69,11 @@ func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextMana
 
 // Project derives a read-only request view. Coverage is recorded only by the conversation model call.
 func (m *contextManager) Project(ctx context.Context, input agentgo.ProjectInput) ([]agentgo.AgentMessage, error) {
-	artifacts := msg.Artifacts(input.Messages)
+	var artifacts []agentgo.Artifact
 	if input.Artifacts != nil {
 		artifacts = input.Artifacts.ListArtifacts()
+	} else {
+		artifacts = msg.Artifacts(input.Messages)
 	}
 	view := ProjectContext(input.Messages, artifacts, m.dedupEnabled)
 	var files []visibleFile
@@ -99,13 +99,6 @@ func (m *contextManager) Compact(ctx context.Context, input agentgo.CompactInput
 		return m.engine.Compact(ctx, input, reason)
 	}
 	return agentgo.ContextCommitResult{Messages: input.Messages, Usage: m.estimateUsage(input.Messages)}, nil
-}
-
-func (m *contextManager) RecoverOverflow(ctx context.Context, input agentgo.CompactInput, cause error) (agentgo.ContextRecoveryResult, error) {
-	if m.engine != nil {
-		return m.engine.RecoverOverflow(ctx, input, cause)
-	}
-	return agentgo.ContextRecoveryResult{}, cause
 }
 
 func (m *contextManager) Sync(messages []agentgo.AgentMessage) {
