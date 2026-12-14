@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/recording"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 type callSource struct {
@@ -60,16 +60,16 @@ func (s *callSource) enclosingExecution(call operation.Record) operation.Record 
 }
 
 // Native failed messages remain inspection evidence even when replay excludes them.
-func recordedModelMessage(raw json.RawMessage) (*agentgo.Message, error) {
+func recordedModelMessage(raw json.RawMessage) (*chat.Message, error) {
 	codec, err := msg.Codec()
 	if err != nil {
 		return nil, err
 	}
-	var message agentgo.AgentMessage
+	var message chat.AgentMessage
 	if err := codec.Unmarshal(raw, &message); err != nil {
 		return nil, err
 	}
-	response, ok := message.(agentgo.Message)
+	response, ok := message.(chat.Message)
 	if !ok {
 		response, ok = message.ToMessage()
 	}

@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 
 	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
@@ -21,8 +21,8 @@ import (
 
 func TestContextBudgetFailureStopsBeforeModel(t *testing.T) {
 	manager := newContextManager(ExecutionSpec{ContextWindow: 100, FileEvictEnabled: true}, &scriptedClient{})
-	input := []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))}
-	projection, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
+	input := []chat.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))}
+	projection, err := manager.Compact(t.Context(), chat.CompactInput{Messages: input}, chat.CompactReasonThreshold)
 	if !errors.Is(err, compactor.ErrBudget) || projection.Changed {
 		t.Fatalf("budget failure = %v, committed=%v", err, projection.Changed)
 	}
@@ -35,10 +35,10 @@ func TestExecutionRejectsOversizedProtectedContext(t *testing.T) {
 	model := &scriptedClient{}
 	result, err := runExecution(t.Context(), ExecutionSpec{
 		ChatModel: model, ContextWindow: 100, MaxTokens: 1000, MaxTurns: 1,
-		Messages: []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))},
+		Messages: []chat.AgentMessage{msg.FixedText("user", strings.Repeat("required task constraints ", 200))},
 		Session:  history, Scope: recording.Scope{ID: "unit-1"},
 	})
-	if err != nil || result.State != OutcomeTruncated || !strings.Contains(result.Reason, agentgo.ErrContextBudgetExceeded.Error()) {
+	if err != nil || result.State != OutcomeTruncated || !strings.Contains(result.Reason, chat.ErrContextBudgetExceeded.Error()) {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}
 	if len(model.Requests()) != 0 || history.LLMFailures() != 0 {
@@ -52,8 +52,8 @@ type overlappingSummaryModel struct {
 	canceled chan struct{}
 }
 
-func (m *overlappingSummaryModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, options ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	execution, _ := agentgo.ExecutionFromContext(ctx)
+func (m *overlappingSummaryModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, options ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	execution, _ := chat.ExecutionFromContext(ctx)
 	if execution.ParentID != "" {
 		close(m.started)
 		<-ctx.Done()
@@ -75,16 +75,16 @@ func TestExecutionOverlapsBackgroundSummaryWithConversation(t *testing.T) {
 	defer cancel()
 	history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
 	defer history.Finalize()
-	messages := []agentgo.AgentMessage{msg.FixedText("user", "review")}
+	messages := []chat.AgentMessage{msg.FixedText("user", "review")}
 	for range 7 {
 		messages = append(messages, msg.Text("user", strings.Repeat("review evidence and reasoning ", 30)))
 	}
-	input, err := agentgo.EstimateRequestTokens(agentgo.LLMRequest{Messages: agentgo.ToMessages(ProjectContext(messages, nil, false))})
+	input, err := chat.EstimateRequestTokens(chat.LLMRequest{Messages: chat.ToMessages(ProjectContext(messages, nil, false))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	model := &overlappingSummaryModel{started: make(chan struct{}), canceled: make(chan struct{})}
-	model.responses = []*agentgo.LLMResponse{textResponse("review complete")}
+	model.responses = []*chat.LLMResponse{textResponse("review complete")}
 	result, err := runExecution(ctx, ExecutionSpec{
 		ChatModel: model, ContextWindow: input + input/10, MaxTurns: 1, NaturalCompletion: true,
 		Messages: messages, Session: history, Scope: recording.Scope{ID: "unit-1"},
@@ -122,7 +122,7 @@ func TestContextZoneReportUsesTimeline(t *testing.T) {
 	}
 	ctx := operation.NewContext(t.Context(), operation.Ref{ReviewID: id})
 	manager := newContextManager(ExecutionSpec{ContextWindow: 400, FileEvictEnabled: true}, &scriptedClient{})
-	_, err := manager.Compact(ctx, agentgo.CompactInput{Messages: []agentgo.AgentMessage{msg.FixedText("user", "review the file"), msg.NewFile("example.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}}, agentgo.CompactReasonThreshold)
+	_, err := manager.Compact(ctx, chat.CompactInput{Messages: []chat.AgentMessage{msg.FixedText("user", "review the file"), msg.NewFile("example.go", 1, 200, 200, strings.Repeat("1|source line\n", 200))}}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +154,7 @@ func TestContextCompactionReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	var fixture struct {
-		Messages []agentgo.Message `json:"messages"`
+		Messages []chat.Message    `json:"messages"`
 		Result   msg.LLMToolResult `json:"result"`
 	}
 	if err := json.Unmarshal(data, &fixture); err != nil {
@@ -163,7 +163,7 @@ func TestContextCompactionReplay(t *testing.T) {
 	input := msg.Wrap(fixture.Messages)
 	latest := -1
 	for i, message := range input {
-		if wire, ok := message.(agentgo.Message); ok && i == 1 && wire.Role == agentgo.RoleUser {
+		if wire, ok := message.(chat.Message); ok && i == 1 && wire.Role == chat.RoleUser {
 			input[i] = msg.Instruction{Message: wire}
 		}
 		if fixture.Messages[i].Metadata["tool_call_id"] == fixture.Result.ToolCallID {
@@ -174,9 +174,9 @@ func TestContextCompactionReplay(t *testing.T) {
 		t.Fatal("raw tool result not found in captured request")
 	}
 	input, _ = normalizeContextMessages(input)
-	before := agentcontext.EstimateTotal(input)
-	policy := newContextCompactor(ExecutionSpec{FileEvictEnabled: true}, &scriptedClient{responses: []*agentgo.LLMResponse{{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock("<summary>older evidence</summary>")}}}}}, before, before/5)
-	change, err := policy.Compact(t.Context(), agentgo.CompactInput{Messages: input}, agentgo.CompactReasonThreshold)
+	before := memory.EstimateTotal(input)
+	policy := newContextCompactor(ExecutionSpec{FileEvictEnabled: true}, &scriptedClient{responses: []*chat.LLMResponse{{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock("<summary>older evidence</summary>")}}}}}, before, before/5)
+	change, err := policy.Compact(t.Context(), chat.CompactInput{Messages: input}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestExecutionReportsContextBudgetAsTruncated(t *testing.T) {
 	client := &scriptedClient{}
 	result, err := runExecution(t.Context(), ExecutionSpec{
 		ChatModel: client, ContextWindow: 100, MaxTurns: 2,
-		Messages: []agentgo.AgentMessage{msg.FixedText("user", strings.Repeat("required constraints ", 200))},
+		Messages: []chat.AgentMessage{msg.FixedText("user", strings.Repeat("required constraints ", 200))},
 		ToolDefs: []llm.ToolDef{toolDef("task_done")},
 	})
 	if err != nil {

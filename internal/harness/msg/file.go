@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -81,22 +81,22 @@ const (
 )
 
 // renderCurrent renders the current semantic projection.
-func (f *File) renderCurrent() agentgo.Message {
+func (f *File) renderCurrent() chat.Message {
 	text := f.render()
 	if f.toolCallID != "" {
-		return agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}, Metadata: map[string]any{"tool_call_id": f.toolCallID}}
+		return chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(text)}, Metadata: map[string]any{"tool_call_id": f.toolCallID}}
 	}
-	return agentgo.Message{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}}
+	return chat.Message{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock(text)}}
 }
 
-func (f *File) GetRole() agentgo.Role { return domainRole(f.renderCurrent()) }
+func (f *File) GetRole() chat.Role { return domainRole(f.renderCurrent()) }
 
 // Raw restores the complete source projection without changing the current
 // compacted value.
 //
 // +spec=`Raw always returns the full original file source; it must not mutate or preserve an outline/reference/superseded projection`
 // +case:id=raw_restores_source,desc=`Raw is called on a compacted file`,expect=`returned message contains full source and receiver remains compacted`
-func (f *File) Raw() agentgo.AgentMessage {
+func (f *File) Raw() chat.AgentMessage {
 	raw := *f
 	raw.representation = fileSource
 	raw.stubbed = ""
@@ -106,7 +106,7 @@ func (f *File) Raw() agentgo.AgentMessage {
 func (f *File) TextContent() string     { return domainText(f.renderCurrent()) }
 func (f *File) ThinkingContent() string { return "" }
 func (f *File) HasToolCalls() bool      { return domainHasToolCalls(f.renderCurrent()) }
-func (f *File) ToMessage() (agentgo.Message, bool) {
+func (f *File) ToMessage() (chat.Message, bool) {
 	return domainToMessage(f.renderCurrent(), f.ToolName(), f.GetTimestamp())
 }
 
@@ -190,7 +190,7 @@ func (f *File) Priority() int { return f.priority }
 //
 // +spec=`Compact is immutable and selects source, producer outline, then path reference according to the requested ratio; actual is measured against full source`
 // +case:id=outline_before_path,desc=`ratio fits outline but not source`,expect=`outline projection is returned and Raw still returns source`
-func (f *File) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (f *File) Compact(expect float64) (chat.AgentMessage, float64) {
 	rawTokens := llm.CountTokens(f.renderRepresentation(fileSource))
 	if rawTokens <= 0 {
 		return f, 1
@@ -222,7 +222,7 @@ func (f *File) renderRepresentation(representation fileRepresentation) string {
 	return view.render()
 }
 
-func (f *File) ContextItems() []agentgo.ContextItem {
+func (f *File) ContextItems() []chat.ContextItem {
 	reason := f.ContextReason
 	if reason == "" && f.IsToolResult() {
 		reason = "prior_read"
@@ -241,8 +241,8 @@ func (f *File) ContextItems() []agentgo.ContextItem {
 	} else if f.Snapshot == SnapshotDependency {
 		kind, identity, ref = "dependency_file", f.Ref, f.Ref
 	}
-	return []agentgo.ContextItem{{
-		ContextKey:     agentgo.ContextKey{Kind: kind, Identity: identity},
+	return []chat.ContextItem{{
+		ContextKey:     chat.ContextKey{Kind: kind, Identity: identity},
 		Representation: string(representation), Reason: reason, Ref: ref,
 	}}
 }
@@ -405,7 +405,7 @@ func VisibleFileLabel(text string) string {
 // DedupFiles returns an immutable projection in which earlier covered file
 // reads are replaced by forward references. Raw on every projected message
 // still restores its original full content.
-func DedupFiles(messages []agentgo.AgentMessage) ([]agentgo.AgentMessage, int) {
+func DedupFiles(messages []chat.AgentMessage) ([]chat.AgentMessage, int) {
 	type fileLocation struct {
 		message int
 		item    int
@@ -446,7 +446,7 @@ func DedupFiles(messages []agentgo.AgentMessage) ([]agentgo.AgentMessage, int) {
 	if len(stubbed) == 0 {
 		return messages, 0
 	}
-	out := append([]agentgo.AgentMessage(nil), messages...)
+	out := append([]chat.AgentMessage(nil), messages...)
 	count := 0
 	for messageIndex, items := range stubbed {
 		switch value := messages[messageIndex].(type) {

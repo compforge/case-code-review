@@ -11,14 +11,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/recording"
 )
 
-func TestOpenAIReasoningSurvivesAgentGoRoundTrip(t *testing.T) {
+func TestOpenAIReasoningSurvivesTransportRoundTrip(t *testing.T) {
 	var bodies []map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -35,12 +35,12 @@ func TestOpenAIReasoningSurvivesAgentGoRoundTrip(t *testing.T) {
 	}))
 	defer server.Close()
 	model := llm.NewModel(llm.ResolvedEndpoint{URL: server.URL, Model: "review-model"})
-	execution, err := NewExecution(ExecutionSpec{ChatModel: model, MaxTokens: 16384, Messages: []agentgo.AgentMessage{agentgo.UserMsg("work")}})
+	execution, err := NewExecution(ExecutionSpec{ChatModel: model, MaxTokens: 16384, Messages: []chat.AgentMessage{chat.UserMsg("work")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	executor := agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{Middlewares: []agentgo.ModelMiddleware{execution.recordModel()}})
-	first, err := executor.Call(t.Context(), model, agentgo.ModelExecution{Request: agentgo.LLMRequest{Messages: []agentgo.Message{agentgo.UserMsg("review")}}})
+	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{Middlewares: []chat.ModelMiddleware{execution.recordModel()}})
+	first, err := executor.Call(t.Context(), model, chat.ModelExecution{Request: chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("review")}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,8 +50,8 @@ func TestOpenAIReasoningSurvivesAgentGoRoundTrip(t *testing.T) {
 	if first.Message.Usage.CacheRead != 12 {
 		t.Fatalf("cache usage = %+v", first.Message.Usage)
 	}
-	_, err = executor.Call(t.Context(), model, agentgo.ModelExecution{Request: agentgo.LLMRequest{Messages: []agentgo.Message{
-		agentgo.UserMsg("review"), first.Message, agentgo.ToolResultMsg("read-1", json.RawMessage(`"source"`), false),
+	_, err = executor.Call(t.Context(), model, chat.ModelExecution{Request: chat.LLMRequest{Messages: []chat.Message{
+		chat.UserMsg("review"), first.Message, chat.ToolResultMsg("read-1", json.RawMessage(`"source"`), false),
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +71,10 @@ func TestOpenAIReasoningSurvivesAgentGoRoundTrip(t *testing.T) {
 }
 
 func TestExecutionKeepsContextLargerThanOutputBudget(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{textResponse("done")}}
+	client := &scriptedClient{responses: []*chat.LLMResponse{textResponse("done")}}
 	source := strings.Repeat("specific source evidence\n", 1000)
 	result, err := runExecution(t.Context(), ExecutionSpec{
-		ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", source)},
+		ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", source)},
 		MaxTokens: 512, ContextWindow: 200000, MaxTurns: 1, NaturalCompletion: true,
 	})
 	if err != nil {
@@ -124,7 +124,7 @@ func TestSDKExplorationTimeoutResumesWrapUp(t *testing.T) {
 	client := llm.NewModel(llm.ResolvedEndpoint{URL: server.URL, Model: "review-model", Timeout: 5 * time.Second})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, Session: history, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, MaxTurns: 10, WrapUpAt: time.Now().Add(time.Second), WrapUpPrompt: "finish review now", NaturalCompletion: true})
+	result, err := runExecution(ctx, ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")}, Session: history, Scope: recording.Scope{ID: "unit-1", Kind: "unit"}, MaxTurns: 10, WrapUpAt: time.Now().Add(time.Second), WrapUpPrompt: "finish review now", NaturalCompletion: true})
 	if err != nil || result.State != OutcomeCompleted || calls.Load() != 2 {
 		t.Fatalf("result=%+v calls=%d err=%v", result, calls.Load(), err)
 	}

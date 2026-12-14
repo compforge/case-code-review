@@ -10,10 +10,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // +case:id=pig_tool_repair,desc=`the endpoint requests a terminal tool without its required field`,expect=`PiG rejects it before the domain handler, then the next request carries the paired receipt and the same tool declaration`
@@ -53,7 +53,7 @@ func TestPiGValidatesAndReplaysToolCallsOverHTTP(t *testing.T) {
 	accepted := 0
 	result, err := runExecution(t.Context(), ExecutionSpec{
 		ChatModel: llm.NewModel(llm.ResolvedEndpoint{URL: server.URL, Protocol: "openai", Model: "test", Token: "fixture"}),
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")}, ToolDefs: []llm.ToolDef{def},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")}, ToolDefs: []llm.ToolDef{def},
 		MaxTurns: 2, CompletionTool: "code_comment", ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
 			if request.Args["evidence"] != "checked" {
 				t.Errorf("invalid call reached handler: %v", request.Args)
@@ -69,23 +69,23 @@ func TestPiGValidatesAndReplaysToolCallsOverHTTP(t *testing.T) {
 
 func TestPiGMixedBatchStopsAtAcceptedSubmission(t *testing.T) {
 	response := toolCallResponseID("first", "task_done", "{}", nil)
-	response.Message.Content = append(response.Message.Content, agentgo.ToolCallBlock(agentgo.ToolCall{ID: "second", Name: "read_files", Args: json.RawMessage("{}")}))
-	model := &scriptedClient{responses: []*agentgo.LLMResponse{response}}
+	response.Message.Content = append(response.Message.Content, chat.ToolCallBlock(chat.ToolCall{ID: "second", Name: "read_files", Args: json.RawMessage("{}")}))
+	model := &scriptedClient{responses: []*chat.LLMResponse{response}}
 	session := &LoopSession{}
 	defer session.Close()
-	result, err := runExecution(t.Context(), ExecutionSpec{LoopSession: session, ChatModel: model, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, ToolDefs: []llm.ToolDef{toolDef("read_files")}, MaxTurns: 2})
+	result, err := runExecution(t.Context(), ExecutionSpec{LoopSession: session, ChatModel: model, Messages: []chat.AgentMessage{msg.Text("user", "review")}, ToolDefs: []llm.ToolDef{toolDef("read_files")}, MaxTurns: 2})
 	if err != nil || result.State != OutcomeCompleted || result.Turns != 1 || result.ToolCalls != 2 || len(model.Requests()) != 1 || len(session.state.Messages) != 4 {
 		t.Fatalf("result=%+v err=%v messages=%d", result, err, len(session.state.Messages))
 	}
 }
 
 func TestPiGFailedProviderStopCannotComplete(t *testing.T) {
-	for _, reason := range []agentgo.StopReason{agentgo.StopReasonError, agentgo.StopReasonAborted, agentgo.StopReasonSafety} {
+	for _, reason := range []chat.StopReason{chat.StopReasonError, chat.StopReasonAborted, chat.StopReasonSafety} {
 		t.Run(string(reason), func(t *testing.T) {
 			response := toolCallResponse("task_done", "{}", nil)
 			response.Message.StopReason = reason
-			client := &scriptedClient{responses: []*agentgo.LLMResponse{response}}
-			result, err := runExecution(t.Context(), ExecutionSpec{ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, MaxTurns: 1})
+			client := &scriptedClient{responses: []*chat.LLMResponse{response}}
+			result, err := runExecution(t.Context(), ExecutionSpec{ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")}, MaxTurns: 1})
 			if err == nil || result.State == OutcomeCompleted || result.ToolCalls != 0 {
 				t.Fatalf("result=%+v err=%v", result, err)
 			}

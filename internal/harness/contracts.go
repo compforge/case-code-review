@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/recording"
@@ -15,7 +15,7 @@ import (
 type ToolRequest struct {
 	Scope recording.Scope
 	Tool  tool.Tool
-	Call  agentgo.ToolCall
+	Call  chat.ToolCall
 
 	Args  map[string]any
 	Alias string
@@ -31,7 +31,7 @@ type ToolHandler interface {
 // The provider owns the source semantics (for example, a Review Team board);
 // Harness only commits the returned typed messages into the conversation.
 type TurnContextProvider interface {
-	PullTurnContext(context.Context, recording.Scope) []agentgo.AgentMessage
+	PullTurnContext(context.Context, recording.Scope) []chat.AgentMessage
 }
 
 type ExecutionEventType string
@@ -46,12 +46,12 @@ const (
 )
 
 // ExecutionEvent is the review-facing event stream exposed by Harness.
-// Model facts retain AgentGo native types; review scope and UI routing stay here.
+// Model facts retain transcript types; review scope and UI routing stay here.
 type ExecutionEvent struct {
 	Type    ExecutionEventType
-	Message *agentgo.Message
+	Message *chat.Message
 
-	Usage *agentgo.Usage
+	Usage *chat.Usage
 
 	ToolCallID string
 	Tool       string

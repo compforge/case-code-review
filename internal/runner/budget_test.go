@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/rules"
 	"github.com/qiankunli/case-code-review/internal/config/template"
@@ -18,10 +18,10 @@ import (
 
 type budgetClient struct{ calls int }
 
-func (c *budgetClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c *budgetClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	c.calls++
 	content := "No further issues."
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}, StopReason: agentgo.StopReasonStop, Usage: &agentgo.Usage{Input: 100}}}, nil
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(content)}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 100}}}, nil
 }
 
 func TestReviewBudgetSharesPlanAndExecutionAndSkipsQueuedUnits(t *testing.T) {
@@ -106,6 +106,6 @@ func TestFileAboveMergeBudgetStillReceivesReview(t *testing.T) {
 }
 
 func (c *budgetClient) SupportsTools() bool { return true }
-func (c *budgetClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *budgetClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

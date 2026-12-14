@@ -9,7 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness"
@@ -24,7 +24,7 @@ import (
 // isolated Harness Execution; scan orchestration and Finding semantics remain
 // in the Runner layer.
 type scanExecutor struct {
-	chatModel               agentgo.ChatModel
+	chatModel               chat.ChatModel
 	model                   string
 	reasoningEffort         string
 	tools                   *tool.Registry
@@ -72,7 +72,7 @@ func newScanExecutor(args Args, handler harness.ToolHandler) *scanExecutor {
 
 func (e *scanExecutor) Run(
 	ctx context.Context,
-	messages []agentgo.AgentMessage,
+	messages []chat.AgentMessage,
 	scope recording.Scope,
 ) (harness.ExecutionResult, error) {
 	run := &scanExecution{executor: e, ctx: ctx}
@@ -143,7 +143,7 @@ func scanCompressionPrompts(tpl template.ScanTemplate) (string, string) {
 	return strings.Join(system, "\n\n"), strings.Join(instruction, "\n\n")
 }
 
-func (e *scanExecutor) RecordUsage(usage *agentgo.Usage) {
+func (e *scanExecutor) RecordUsage(usage *chat.Usage) {
 	if usage == nil {
 		return
 	}

@@ -24,7 +24,7 @@ ExecutionSpec ──▶ Execution.Run ──▶ ExecutionResult
 | `Tool Registry` | 把工具定义、provider 与执行身份绑定 |
 | `Hook / Event` | 提供领域扩展点和稳定观测事件 |
 | `ExecutionResult` | 返回本次运行的完成状态、usage、工具统计和错误 |
-| `LoopSession` | 持有跨 Execution 的 AgentGo 状态和原生 Session，由调用方控制生命周期 |
+| `LoopSession` | 持有跨 Execution 的对话状态和 CCR v2 Session，由调用方控制生命周期 |
 | `Session` | 以稳定 JSONL 持久化实际发生的执行事实 |
 
 调用方可以用 `biz_id` 给整次 CCR 执行附加不透明业务身份。Harness 只在 `session_start` 持久化，
@@ -33,7 +33,7 @@ Viewer 只展示；它不解释格式、不改变评审行为，也不进入模�
 Runner 可以用 Harness 执行 Unit Review 或 Hypothesis Review；Harness 不反向 import Runner、Unit、
 Assessment 等评审领域对象。领域语义通过消息、工具、hook 和 event 适配进入。
 
-Lane、Assessment 和试验性的 Review Team 由 Runner 的评审扩展接入这些机制。消息生命周期由 AgentGo
+Lane、Assessment 和试验性的 Review Team 由 Runner 的评审扩展接入这些机制。消息生命周期由 CCR
 `AgentMessage` 契约承载。
 
 ## 2. 流程
@@ -51,7 +51,7 @@ result, err := execution.Run(ctx)
 `Execution` 在构造时接管输入快照并绑定模型、PiG 工具和上下文策略。它是单次使用的
 运行实体；一次 Execution 的 Recorder、ContextManager、完成状态和其它运行事实不能被另一个 scope
 复用。需要延续 conversation 时，调用方将同一个 `LoopSession` 交给每次 `ExecutionSpec`，每次仅追加
-新任务的消息。LoopSession 持有 AgentGo 的 messages、artifacts 和运行状态；模型、工具和业务完成条件
+新任务的消息。LoopSession 持有 CCR 的 messages、artifacts 和运行状态；模型、工具和业务完成条件
 由本次 Execution 重新绑定。状态保持在 Harness 边界内，调用方独占使用，并在最后一次执行结束后关闭。
 
 Review 2 Lane 持有 LoopSession，Worker 每次执行一个 Hypothesis 后释放调度容量。LoopSession 无需常驻
@@ -80,18 +80,18 @@ Assessment 或 warning；任何领域后处理都发生在 Harness 外。
 
 ### 3.1 Typed message 是内部语义，wire message 是边界投影
 
-CCR 的 domain message 直接实现 AgentGo `AgentMessage`，保留文件、来源、范围、优先级和可重取性等语义。
-`AgentMessage` 是 Harness 唯一的消息生命周期契约：普通 prompt 使用 `agentgo.Message`；
+领域消息实现 `transcript.AgentMessage`，保留文件、来源、范围、优先级和可重取性等语义。
+`AgentMessage` 是 Harness 唯一的消息生命周期契约：普通 prompt 使用 `transcript.Message`；
 可识别的工具结果（例如 `read_files`）会重新提升为 `File` / `FileBatch`，因此后续压缩始终从 typed message
-视角出发。调用模型前通过 `ToMessage()` 投影成 AgentGo 原生消息，provider 协议序列化由 AgentGo/litellm 负责：
+视角出发。调用模型前通过 `ToMessage()` 投影成 CCR 模型消息，provider 协议序列化由 litellm 负责：
 
 ```text
-agentgo.Message / msg.File / msg.Diff / msg.SearchResult
-   ── context lifecycle / ToMessage ──▶ agentgo.Message ── AgentGo/litellm ──▶ provider API
+transcript.Message / msg.File / msg.Diff / msg.SearchResult
+   ── context lifecycle / ToMessage ──▶ transcript.Message ── litellm ──▶ provider API
 ```
 
 Harness 接收完整的评审消息。CCR 在首次模型调用前可以按重要性将可重新读取的预加载材料缩为 outline 或 reference。进入工具循环后，按历史区间生成 checkpoint。领域消息的 `ToMessage()` 负责呈现已经选择的表示。
-可识别消息同时按当前投影暴露 AgentGo `ContextItem`，所以轨迹看到的是模型实际收到的
+可识别消息同时按当前投影暴露 CCR `ContextItem`，所以轨迹看到的是模型实际收到的
 `source / outline / reference`，而不是消息未经压缩时的原始档位。
 Harness 接收的始终是完整消息；只有 ContextManager 判断需要压缩时才产生投影副本。
 每个 domain message 的 `Raw()` 返回独立全本视图，不会清除或修改当前投影；Harness 负责 raw/current
@@ -112,7 +112,7 @@ ContextManager 才能判断两个范围是否
 - `FileContext` → 初始 `outline / reference` 导航目录；source 只由独立 `File` 消息表达并参与覆盖判断；
 - 结果提交、终态和可恢复错误 → `ToolReceipt`，领域 artifact 仍只由 Runner collector 持有。
 
-普通模型消息直接使用 AgentGo `Message`。初始任务、试验性的 Board 等只由 CCR 内部创建的单向消息没有可恢复的
+普通模型消息直接使用 CCR `Message`。初始任务、试验性的 Board 等只由 CCR 内部创建的单向消息没有可恢复的
 wire 来源，因此只定义 `ToMessage`。
 
 降低边界应保持可解释的顺序和一对一关系，避免 adapter 再暗中合并消息。Session 记录的是最终实际
@@ -166,17 +166,17 @@ Harness 通过 `MaterialMessage` 接口登记和投影材料，不依赖 Unit �
 Artifact 提供材料和
 业务数据的独立身份，AgentMessage 记录它们在对话中的使用。模型可见覆盖以实际请求投影为准。
 
-Harness 在 PiG 的 `StreamFn` 中调用 `contextManager.Project`。执行和 dry-run 共用 `ProjectContext`。阈值为上下文窗口的约 80%，由 AgentGo 按已组装的请求估算，包含 system、工具 schema 与投影后的消息。预算预览和摘要子请求可以重复投影，只有会话模型调用中的源码可以抑制后续重复读取。
+Harness 在 PiG 的 `StreamFn` 中调用 `contextManager.Project`。执行和 dry-run 共用 `ProjectContext`。阈值为上下文窗口的约 80%，由 CCR 按已组装的请求估算，包含 system、工具 schema 与投影后的消息。预算预览和摘要子请求可以重复投影，只有会话模型调用中的源码可以抑制后续重复读取。
 
-当达到阈值或 provider 报告 overflow 时，`compactor.ZoneCompactor` 选择历史段。当前任务、它声明的主 diff、system 消息和最近的完整 assistant/tool 轮次受到保护。新任务开始后，已完成任务的材料可以进入历史。首次调用前启用 `file_evict` 时，优先缩减可重新读取的低优先级预加载。其余情况下，CCR 将候选历史和相邻保留边界交给 AgentGo 的 `SummaryCompactor`，并把返回的半开区间映射回原始历史。
+当达到阈值或 provider 报告 overflow 时，`compactor.ZoneCompactor` 选择历史段。当前任务、它声明的主 diff、system 消息和最近的完整 assistant/tool 轮次受到保护。新任务开始后，已完成任务的材料可以进入历史。首次调用前启用 `file_evict` 时，优先缩减可重新读取的低优先级预加载。其余情况下，CCR 将可替换的历史区间交给 `transcript/memory` 的摘要实现，并把返回的半开区间映射回原始历史。
 
-AgentGo ContextEngine 生成候选并校验工具配对，Harness 负责提交。摘要请求可复用会话前缀；投影丢失所需原文时由 AgentGo 改用原始 transcript。已接受的摘要可随原始材料恢复。遇到硬窗口限制或 overflow 且没有可缩减的历史时，CCR 将预算不足报告为 truncated。
+ZoneCompactor 在生成候选前校验工具配对，Harness 负责提交。摘要请求可复用会话前缀；投影丢失所需原文时由 CCR 改用原始 transcript。已接受的摘要可随原始材料恢复。遇到硬窗口限制或 overflow 且没有可缩减的历史时，CCR 将预算不足报告为 truncated。
 
 `context.zones` Operation 记录每区消息数、估算 token、执行策略、目标与结果，包括未达标的尝试；
-整体提交结果仍通过 AgentGo 的 `context_compacted` 事件记录。这里的 token 是上下文估算，实际调用
+整体提交结果仍通过 CCR 的 `context_compacted` 事件记录。这里的 token 是上下文估算，实际调用
 成本继续以模型 usage 为准。
 
-上下文占用由 AgentGo 按实际消息投影估算，包含 tool call 的名称和参数。有效的 API input usage
+上下文占用由 CCR 按实际消息投影估算，包含 tool call 的名称和参数。有效的 API input usage
 可校准此前的输入，但本轮 assistant 输出与后续工具结果仍需计入下一次请求。去重或压缩改写消息后，
 旧 input usage 不再对应当前 prompt，直到下一次真实响应前使用估算；原始 usage 留在执行记录中用于成本统计。
 
@@ -232,7 +232,7 @@ Harness 优先使用已有候选，必要时同步压缩并重新估算，无法
 
 #### 模型截断与推理控制
 
-Harness 使用 AgentGo 的 `EndReasonLength`：当 length 恢复禁用或耗尽时，Execution 输出
+Harness 使用 CCR 的 `EndReasonLength`：当 length 恢复禁用或耗尽时，Execution 输出
 `truncated` / `length`，保留部分响应和已报告用量，不归类为正常完成或网络错误。
 `ExecutionSpec.MaxLengthRecoveries` 为 nil 时默认 3 次，显式 0 禁用；恢复仍受
 原 deadline、MaxTurns 和 token budget 约束。Plan、重定位、scan 汇总/去重等单次任务使用
@@ -249,8 +249,8 @@ Harness 使用 AgentGo 的 `EndReasonLength`：当 length 恢复禁用或耗尽�
 已配置的 `thinking` / `enable_thinking` 扩展；Anthropic 使用 `thinking` 与 `output_config.effort`。
 覆盖只影响单次调用，不修改共享默认配置；不会按模型名猜测私有档位映射。
 
-`agentgo.Usage.Reasoning` 与记录中的 `reasoning_tokens` 是 completion tokens 的分项，
-不另计总 token 或费用；0 也可能表示供应商未报告。AgentGo Session 保留调用意图、截断恢复决定、
+`transcript.Usage.Reasoning` 与记录中的 `reasoning_tokens` 是 completion tokens 的分项，
+不另计总 token 或费用；0 也可能表示供应商未报告。CCR Session 保留调用意图、截断恢复决定、
 stop reason 和 reasoning 用量，CCR 的成本投影继续保留这个分项。调用意图不等于服务端实际生效档位。
 
 ### 3.4 Tool 与 Hook 是执行能力，不是领域所有权
@@ -281,18 +281,16 @@ Provider 执行策略，使开关两臂共享相同 prompt 和 tool schema，避
 - `FinishTurn` 在整批结果返回后校验调用配对并决定是否继续。只要批内有已接受的终态提交，就不再发起下一次模型请求。校验失败的调用以错误回执返回模型。
 - R1 的 `codemode` 使用 PiG QuickJS 沙箱。Executor 复用编译产物，每个脚本只获得当前快照授权的读取工具。子调用单独计入观测，只有脚本返回值进入会话。脚本最多调用 64 次，运行期限为 30 秒，结果超过 32 KiB 时返回截断预览。
 
-AgentGo v0.3.0 继续提供消息、模型与路由、压缩库和 Session 编解码。CCR 的 Runner 可直接组装
-`[]agentgo.AgentMessage`，其中普通 prompt 使用 `agentgo.Message`，文件、diff、search 等由 CCR
+CCR 的 `internal/transcript` 保存评审消息、模型调用与上下文投影，`internal/session` 负责本地录制。CCR 的 Runner 可直接组装
+`[]transcript.AgentMessage`，其中普通 prompt 使用 `transcript.Message`，文件、diff、search 等由 CCR
 domain message 实现同一接口。Harness 把 tool、hook 和事件收敛为稳定 ExecutionResult。
 
-AgentGo 的运行时消息协议可以出现在 Runner 的 execution assembly，但不进入 Unit/Finding 等持久领域
+运行时消息协议可以出现在 Runner 的 execution assembly，但不进入 Unit/Finding 等持久领域
 模型，也不要求 Session Viewer 理解具体 domain message。
 
 ### Model routing ownership
 
-CCR keeps stage model selection, effort, review budgets and recording. AgentGo's
-ChatModel and Router own model calls and endpoint failover; litellm owns vendor
-protocols. Native Harness messages carry opaque provider replay state through
+CCR keeps stage model selection, effort, review budgets and recording. The model router in `internal/llm` handles endpoint failover. The litellm providers handle the OpenAI-compatible and Anthropic protocols. Native Harness messages carry opaque provider replay state through
 CCR without rebuilding SDK requests.
 
 A routed pool has one `routing.call_timeout_sec` budget (default 180 seconds).
@@ -313,18 +311,18 @@ progress never becomes a conversation message. The final system message gets a
 cache breakpoint unless explicitly configured; the provider decides whether caching is
 supported. No cache-hit claim is inferred from prompt layout alone.
 
-All CCR model callers use AgentGo `ChatModel`, `LLMRequest`, `LLMResponse` and
+All CCR model callers use CCR `ChatModel`, `LLMRequest`, `LLMResponse` and
 `Message` directly, including planning, relocation and context compression.
 Domain `AgentMessage.ToMessage()` is the sole projection into model messages;
-there is no CCR message DTO, native escape hatch, or reverse response conversion.
+the provider adapter translates the projected blocks for litellm.
 The Harness only repairs lossless tool argument drift, retaining native reasoning,
 stop reason, usage, metadata and opaque provider state.
 
-Auxiliary calls record the executor's native events in a local AgentGo Session,
+Auxiliary calls record the executor's native events in a local CCR Session,
 including the redacted request snapshot. Failed responses remain diagnostic
 `PartialMessage` evidence with reported usage; query, cost and Viewer surfaces
 retain it as an error, without executing or committing its tool calls. Router attempt facts are recorded there as well; loop executions use
-AgentGo's own event recording. The review budget charges each reported attempt
+the same journal. The review budget charges each reported attempt
 once, including usage on failed attempts, with the final response as a fallback
 for models without attempt facts. Cache reads and reasoning are already included
 in input and output; cache writes are added once. Missing usage stays unknown.
@@ -336,15 +334,15 @@ in input and output; cache writes are added once. Missing usage stays unknown.
 
 ### 4.1 Framework Session 与业务 Operation
 
-一个独立 loop 使用一个原生 AgentGo Session；同一 Lane 的连续 Execution 复用 Session，每次 loop
+一个独立 loop 使用一个 CCR v2 Session；同一 Lane 的连续 Execution 复用 Session，每次 loop
 调用使用新的 Run。Session 记录模型请求/响应、工具请求/结果、消息提交和上下文变化，其 envelope
 不包含 CCR 的业务 scope。CCR 领域消息只通过 codec 扩展内容表示，原始证据和压缩视图都保留。
-Harness 在每次 Execution 的终态边界保存一次 AgentGo checkpoint；内存状态直接用于后续任务，文件中的
-checkpoint 可由 AgentGo 加载。checkpoint 不包含模型、工具闭包或业务完成条件，也不按 turn 或定时追加。
+Harness 在每次 Execution 的终态边界保存一次 CCR checkpoint；内存状态直接用于后续任务，文件中的
+checkpoint 可由 CCR 加载。checkpoint 不包含模型、工具闭包或业务完成条件，也不按 turn 或定时追加。
 局部状态持久化不提供恢复中断的整个 Review 的能力。
 
 Review 持有业务 Operation journal，覆盖构图、Unit/Lane 排队、Review 1/2、Trial 和非 loop 动作。
-Execution Operation 保存业务 outcome；模型与工具 Operation 通过 AgentGo `Session.Ref` 的四元组关联正文。
+Execution Operation 保存业务 outcome；模型与工具 Operation 通过 CCR `Session.Ref` 的四元组关联正文。
 Harness 只将原生事件的源头时间投影为阶段，不重复存储 prompt/response/tool body。
 Operation 状态同步追加到 Review JSONL，与业务产物共用存储；不再持有 Timeline Manager 或独立 `.timeline` 文件。
 

@@ -7,7 +7,7 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/testconnection"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -63,15 +63,15 @@ func runLLMTest() error {
 
 	chatModel := llm.NewModel(ep)
 
-	messages := make([]agentgo.Message, 0, len(task.Messages))
+	messages := make([]chat.Message, 0, len(task.Messages))
 	for _, m := range task.Messages {
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(m.Content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(m.Content)}})
 	}
 
-	resp, err := func() (*agentgo.LLMResponse, error) {
+	resp, err := func() (*chat.LLMResponse, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		return llm.Call(ctx, chatModel, agentgo.LLMRequest{Messages: messages, Config: &agentgo.CallConfig{MaxTokens: 2048}})
+		return llm.Call(ctx, chatModel, chat.LLMRequest{Messages: messages, Config: &chat.CallConfig{MaxTokens: 2048}})
 	}()
 	if err != nil {
 		return fmt.Errorf("llm request failed: %w", err)

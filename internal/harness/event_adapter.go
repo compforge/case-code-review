@@ -3,16 +3,16 @@ package harness
 import (
 	"encoding/json"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/recording"
 )
 
-func emitExecutionEvent(sink EventSink, recorder *executionRecorder, event agentgo.Event, runID string) {
-	if event.Type == agentgo.EventContextProjected {
+func emitExecutionEvent(sink EventSink, recorder *executionRecorder, event chat.Event, runID string) {
+	if event.Type == chat.EventContextProjected {
 		return
 	}
-	if event.Type == agentgo.EventContextCompacted && event.Compaction != nil {
+	if event.Type == chat.EventContextCompacted && event.Compaction != nil {
 		compaction := &recording.ContextCompaction{
 			Reason: string(event.Compaction.Reason), Committed: event.Compaction.Committed,
 			TokensBefore: event.Compaction.TokensBefore, TokensAfter: event.Compaction.TokensAfter,
@@ -30,22 +30,22 @@ func emitExecutionEvent(sink EventSink, recorder *executionRecorder, event agent
 
 	out := ExecutionEvent{}
 	switch event.Type {
-	case agentgo.EventModelResponse:
+	case chat.EventModelResponse:
 		out.Type = EventModelResponse
 		recorded := recorder.nextModel()
 		out.Alias = recorded.alias
 		out.Model = recorded.model
 		out.Duration = recorded.duration
-		if message, ok := event.Message.(agentgo.Message); ok {
+		if message, ok := event.Message.(chat.Message); ok {
 			out.Message = &message
 			out.Usage = message.Usage
 		}
-	case agentgo.EventToolExecStart:
+	case chat.EventToolExecStart:
 		out.Type = EventToolStart
 		out.ToolCallID = event.ToolID
 		out.Tool = event.Tool
 		out.Arguments = cloneRaw(event.Args)
-	case agentgo.EventToolExecEnd:
+	case chat.EventToolExecEnd:
 		out.Type = EventToolEnd
 		out.ToolCallID = event.ToolID
 		out.Tool = event.Tool
@@ -54,10 +54,10 @@ func emitExecutionEvent(sink EventSink, recorder *executionRecorder, event agent
 		recorded := recorder.call(event.ToolID)
 		out.Arguments = json.RawMessage(recorded.arguments)
 		out.Duration = recorded.duration
-	case agentgo.EventError:
+	case chat.EventError:
 		out.Type = EventExecutionError
 		out.Err = event.Err
-	case agentgo.EventAgentEnd:
+	case chat.EventAgentEnd:
 		out.Type = EventExecutionEnd
 		if event.Summary != nil {
 			out.EndReason = string(event.Summary.EndReason)

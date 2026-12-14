@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestNewOpenAIClient_URLNormalization(t *testing.T) {
@@ -126,7 +126,7 @@ func TestAnthropicClient_UsesConfiguredXAPIKeyHeader(t *testing.T) {
 		AuthHeader: "x-api-key",
 	})
 
-	_, err := Call(context.Background(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("ping")}}}, Config: &agentgo.CallConfig{MaxTokens: 64}})
+	_, err := Call(context.Background(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("ping")}}}, Config: &chat.CallConfig{MaxTokens: 64}})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestAnthropicClient_UsesConfiguredAuthorizationHeader(t *testing.T) {
 		AuthHeader: "authorization",
 	})
 
-	_, err := Call(context.Background(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("ping")}}}, Config: &agentgo.CallConfig{MaxTokens: 64}})
+	_, err := Call(context.Background(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("ping")}}}, Config: &chat.CallConfig{MaxTokens: 64}})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestAnthropicClient_DefaultsToAuthorizationHeader(t *testing.T) {
 		Model:  "claude-test",
 	})
 
-	_, err := Call(context.Background(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("ping")}}}, Config: &agentgo.CallConfig{MaxTokens: 64}})
+	_, err := Call(context.Background(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("ping")}}}, Config: &chat.CallConfig{MaxTokens: 64}})
 	if err != nil {
 		t.Fatalf("Generate: %v", err)
 	}

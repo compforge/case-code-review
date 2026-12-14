@@ -3,11 +3,11 @@ package llm
 import (
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestCountMessagesTokensSumsMessageText(t *testing.T) {
-	messages := []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("first message")}}, {Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock("second message")}}}
+	messages := []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("first message")}}, {Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock("second message")}}}
 	want := CountTokens("first message") + CountTokens("second message")
 	if got := CountMessagesTokens(messages); got != want {
 		t.Fatalf("CountMessagesTokens() = %d, want %d", got, want)

@@ -6,12 +6,12 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
-func withSourceManager(t *testing.T, messages []agentgo.AgentMessage, check func(*MaterialSet)) {
+func withSourceManager(t *testing.T, messages []chat.AgentMessage, check func(*MaterialSet)) {
 	t.Helper()
 	manager := NewMaterialSet(nil)
 	manager.Observe(messages)
@@ -27,19 +27,19 @@ func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
 	base.Ref = "revision"
 	changed := *a
 	changed.Content = strings.ReplaceAll(changed.Content, "line 1", "changed")
-	values := SourceArtifacts([]agentgo.AgentMessage{a, &same, &base, &changed})
+	values := SourceArtifacts([]chat.AgentMessage{a, &same, &base, &changed})
 	if len(values) != 3 {
 		t.Fatalf("identity conflated or duplicated source: %d", len(values))
 	}
-	c, err := agentgo.NewCodec(codec.Type[SourceArtifact]("ccr.source.v1"))
+	c, err := chat.NewCodec(codec.Type[SourceArtifact]("ccr.source.v1"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded, err := c.Marshal(agentgo.AgentState{Artifacts: values})
+	encoded, err := c.Marshal(chat.AgentState{Artifacts: values})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var decoded agentgo.AgentState
+	var decoded chat.AgentState
 	if err := c.Unmarshal(encoded, &decoded); err != nil {
 		t.Fatal(err)
 	}
@@ -48,20 +48,20 @@ func TestSourceArtifactsPreserveIdentityAndCodec(t *testing.T) {
 	}
 	clipped := sourceFile("clip.go", 1, 1)
 	clipped.Content += "[Output truncated: line shortened]\n"
-	if len(SourceArtifacts([]agentgo.AgentMessage{clipped})) != 0 {
+	if len(SourceArtifacts([]chat.AgentMessage{clipped})) != 0 {
 		t.Fatal("clipped line became exact source")
 	}
 }
 
 func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 	a, b := sourceFile("a.go", 1, 20), sourceFile("a.go", 10, 30)
-	input := []agentgo.AgentMessage{a, b}
+	input := []chat.AgentMessage{a, b}
 	withSourceManager(t, input, func(manager *MaterialSet) {
-		project := func(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
-			return TransformSource(agentgo.ProjectInput{Messages: messages, Artifacts: manager})
+		project := func(messages []chat.AgentMessage) []chat.AgentMessage {
+			return TransformSource(chat.ProjectInput{Messages: messages, Artifacts: manager})
 		}
 		view := project(input)
-		standalone := TransformSource(agentgo.ProjectInput{Messages: input})
+		standalone := TransformSource(chat.ProjectInput{Messages: input})
 		for i := range view {
 			if view[i].TextContent() != standalone[i].TextContent() {
 				t.Fatal("inventory changed existing projection policy")
@@ -71,7 +71,7 @@ func TestRegisteredSourceProjectionUsesCurrentCoverage(t *testing.T) {
 			t.Fatal("overlap not deduplicated")
 		}
 		reduced, _ := a.Compact(0)
-		rebuilt := project([]agentgo.AgentMessage{reduced, view[1]})
+		rebuilt := project([]chat.AgentMessage{reduced, view[1]})
 		if !strings.Contains(rebuilt[1].TextContent(), "10|line 10\n") {
 			t.Fatal("retained inventory claimed invisible coverage")
 		}
@@ -95,15 +95,15 @@ func TestSourceRegistrationHandlesSearchAndConcurrentReads(t *testing.T) {
 		var wg sync.WaitGroup
 		for range 8 {
 			wg.Go(func() {
-				manager.Observe([]agentgo.AgentMessage{file, search})
+				manager.Observe([]chat.AgentMessage{file, search})
 			})
 		}
 		wg.Wait()
-		expected := SourceArtifacts([]agentgo.AgentMessage{file, search})
+		expected := SourceArtifacts([]chat.AgentMessage{file, search})
 		if !reflect.DeepEqual(manager.ListArtifacts(), expected) {
 			t.Fatal("parallel registration lost or duplicated material")
 		}
-		view := TransformSource(agentgo.ProjectInput{Messages: []agentgo.AgentMessage{search, file}, Artifacts: manager})
+		view := TransformSource(chat.ProjectInput{Messages: []chat.AgentMessage{search, file}, Artifacts: manager})
 		if strings.Contains(view[1].TextContent(), "2|line 2\n") {
 			t.Fatal("search/read evidence was not shared")
 		}

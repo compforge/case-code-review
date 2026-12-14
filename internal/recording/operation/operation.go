@@ -1,5 +1,5 @@
 // Package operation records CCR-owned work and parentage. Call bodies belong to
-// native AgentGo Sessions; JobView is the public observation projection.
+// CCR execution journals; JobView is the public observation projection.
 package operation
 
 import (

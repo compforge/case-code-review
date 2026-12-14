@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/console"
@@ -26,7 +26,7 @@ type Config struct {
 	WrapUpDeadline          func() time.Time
 	ExplorationFraction     float64
 	Task                    template.LlmConversation
-	ChatModel               agentgo.ChatModel
+	ChatModel               chat.ChatModel
 	Model                   string
 	ToolDefs                []llm.ToolDef
 	Tools                   *tool.Registry
@@ -40,7 +40,7 @@ type Config struct {
 	CompressionSystemPrompt string
 	CompressionPrompt       string
 	ResolveRule             func(path string) string
-	RecordUsage             func(*agentgo.Usage)
+	RecordUsage             func(*chat.Usage)
 	RecordWarning           func(warningType, file, message string)
 	OnAssessment            func(AssessmentSubmission)
 	Events                  harness.EventSink
@@ -65,7 +65,7 @@ func Review(
 	}
 
 	retainedContext := session.HasContext()
-	messages := make([]agentgo.AgentMessage, 0, len(config.Task.Messages))
+	messages := make([]chat.AgentMessage, 0, len(config.Task.Messages))
 	for _, message := range config.Task.Messages {
 		if retainedContext && message.Role != "user" {
 			continue

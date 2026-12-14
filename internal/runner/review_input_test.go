@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness"
@@ -87,7 +87,7 @@ func TestDryRunUsesExecutionInputAndProjection(t *testing.T) {
 		t.Fatal("primary diff duplicated in Unit evidence")
 	}
 	projected := harness.ProjectContext(messages, msg.Artifacts(messages), true)
-	expected := agentgo.ToMessages(projected)
+	expected := chat.ToMessages(projected)
 	if len(expected) != len(preview[0].ProjectedMessages) {
 		t.Fatal("preview diverged")
 	}

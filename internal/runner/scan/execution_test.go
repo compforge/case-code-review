@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
@@ -30,7 +30,7 @@ func TestScanCompressionPromptsAdaptTemplateContext(t *testing.T) {
 	}
 	if strings.Contains(instruction, "{{context}}") ||
 		!strings.Contains(instruction, "conversation supplied above") {
-		t.Fatalf("instruction was not adapted for agentgo: %q", instruction)
+		t.Fatalf("instruction was not adapted for PiG: %q", instruction)
 	}
 }
 
@@ -40,7 +40,7 @@ func TestScanExecutorRunsHarnessAndAggregatesFacts(t *testing.T) {
 		return "echo:" + args["value"].(string), nil
 	}))
 	registry.Freeze()
-	client := &scanScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scanScriptedClient{responses: []*chat.LLMResponse{
 		scanToolResponse("call-1", "echo", `{"value":"ok"}`, "route-a", 7),
 		scanToolResponse("call-2", "task_done", `{}`, "route-a", 3),
 	}}
@@ -62,7 +62,7 @@ func TestScanExecutorRunsHarnessAndAggregatesFacts(t *testing.T) {
 		},
 	}, nil)
 
-	result, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	result, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "scan"),
 	}, recording.Scope{ID: "a.go", Kind: "unit", Type: "file", Paths: []string{"a.go"}})
 	if err != nil {
@@ -86,7 +86,7 @@ func TestScanExecutorRunsHarnessAndAggregatesFacts(t *testing.T) {
 }
 
 func TestScanExecutorRecordsIncompleteReview(t *testing.T) {
-	client := &scanScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scanScriptedClient{responses: []*chat.LLMResponse{
 		scanTextResponse("finished without task_done"),
 	}}
 	executor := newScanExecutor(Args{
@@ -98,7 +98,7 @@ func TestScanExecutorRecordsIncompleteReview(t *testing.T) {
 		Session: &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
 	}, nil)
 
-	result, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	result, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "scan"),
 	}, recording.Scope{ID: "a.go", Paths: []string{"a.go"}})
 	if err != nil {
@@ -115,10 +115,10 @@ func TestScanExecutorRecordsIncompleteReview(t *testing.T) {
 
 type scanScriptedClient struct {
 	mu        sync.Mutex
-	responses []*agentgo.LLMResponse
+	responses []*chat.LLMResponse
 }
 
-func (c *scanScriptedClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c *scanScriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	response := c.responses[0]
@@ -139,14 +139,14 @@ func scanToolDef(name string) llm.ToolDef {
 	}
 }
 
-func scanToolResponse(id, name, arguments, alias string, totalTokens int64) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: id, Name: name, Args: json.RawMessage(arguments)})), StopReason: agentgo.StopReasonToolUse, Usage: &agentgo.Usage{Input: int(totalTokens), TotalTokens: int(totalTokens)}, Metadata: map[string]any{"model": "served-model",
+func scanToolResponse(id, name, arguments, alias string, totalTokens int64) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{ID: id, Name: name, Args: json.RawMessage(arguments)})), StopReason: chat.StopReasonToolUse, Usage: &chat.Usage{Input: int(totalTokens), TotalTokens: int(totalTokens)}, Metadata: map[string]any{"model": "served-model",
 		"route_endpoint": alias}}}
 }
 
-func scanTextResponse(text string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{
-		agentgo.TextBlock(text)}, StopReason: agentgo.StopReasonStop}}
+func scanTextResponse(text string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{
+		chat.TextBlock(text)}, StopReason: chat.StopReasonStop}}
 }
 
 func recordedRequests(t *testing.T, review *recording.Review) []map[string]any {
@@ -170,6 +170,6 @@ func recordedRequests(t *testing.T, review *recording.Review) []map[string]any {
 }
 
 func (c *scanScriptedClient) SupportsTools() bool { return true }
-func (c *scanScriptedClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *scanScriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

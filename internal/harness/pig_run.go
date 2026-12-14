@@ -10,7 +10,8 @@ import (
 
 	pi "github.com/Pi-in-Go/PiG/agent"
 	"github.com/Pi-in-Go/PiG/ai"
-	"github.com/compforge/agentgo"
+
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -25,28 +26,28 @@ type piRun struct {
 	ctx         context.Context
 	timing      *executionOperations
 	runID       string
-	state       agentgo.AgentState
+	state       chat.AgentState
 	materials   *msg.MaterialSet
-	summary     agentgo.RunSummary
-	executor    *agentgo.ModelExecutor
-	specs       []agentgo.ToolSpec
-	call        agentgo.Execution
-	response    agentgo.Message
+	summary     chat.RunSummary
+	executor    *chat.ModelExecutor
+	specs       []chat.ToolSpec
+	call        chat.Execution
+	response    chat.Message
 	pending     string
 	background  chan compactResult
 	compactions int
 	events      sync.Mutex
 }
 
-func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runID string, state agentgo.AgentState, prompts []agentgo.AgentMessage) agentgo.Event {
+func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runID string, state chat.AgentState, prompts []chat.AgentMessage) chat.Event {
 	r := &piRun{Execution: e, timing: timing, runID: runID, state: state, materials: msg.NewMaterialSet(state.Artifacts)}
-	r.summary = agentgo.RunSummary{
+	r.summary = chat.RunSummary{
 		TurnCount:        state.Progress.CompletedTurns,
 		ToolCalls:        state.Progress.ToolCalls,
 		ToolErrors:       state.Progress.ToolErrors,
 		LengthRecoveries: state.Progress.LengthRecoveries,
 	}
-	r.executor = e.newModelExecutor(timing, func(ev agentgo.Event) {
+	r.executor = e.newModelExecutor(timing, func(ev chat.Event) {
 		e.observeModelRequest(ev)
 		r.emit(ev)
 	})
@@ -58,10 +59,10 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 	if len(prompts) > 0 {
 		inputs = []pi.AgentMessage{{Custom: map[string]any{"role": "reviewInput", "messages": prompts}}}
 	}
-	stop := agentgo.EndReasonStop
+	stop := chat.EndReasonStop
 	var err error
 	if r.summary.TurnCount >= e.spec.MaxTurns {
-		stop = agentgo.EndReasonMaxTurns
+		stop = chat.EndReasonMaxTurns
 	} else {
 		config := pi.AgentLoopConfig{
 			Model:          &ai.Model{ID: e.spec.Model, Capabilities: ai.ModelCapabilities{ContextWindow: e.spec.ContextWindow}},
@@ -81,31 +82,31 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 		}
 		switch {
 		case ctx.Err() != nil:
-			stop, err = agentgo.EndReasonAborted, ctx.Err()
+			stop, err = chat.EndReasonAborted, ctx.Err()
 		case errors.Is(err, pi.ErrMaxTurnsReached):
-			stop, err = agentgo.EndReasonMaxTurns, nil
+			stop, err = chat.EndReasonMaxTurns, nil
 		case err != nil:
-			stop = agentgo.EndReasonError
-		case r.response.StopReason == agentgo.StopReasonLength:
-			stop = agentgo.EndReasonLength
+			stop = chat.EndReasonError
+		case r.response.StopReason == chat.StopReasonLength:
+			stop = chat.EndReasonLength
 		}
 	}
 	if err != nil {
 		if r.call.TurnIndex > r.summary.TurnCount {
-			r.emit(agentgo.Event{Type: agentgo.EventTurnEnd, TurnIndex: r.call.TurnIndex, Err: err})
+			r.emit(chat.Event{Type: chat.EventTurnEnd, TurnIndex: r.call.TurnIndex, Err: err})
 		}
-		r.emit(agentgo.Event{Type: agentgo.EventError, Err: err})
+		r.emit(chat.Event{Type: chat.EventError, Err: err})
 	}
 	r.state.Artifacts = r.materials.ListArtifacts()
 	r.summary.EndReason = stop
-	r.state.Progress = agentgo.RunProgress{
+	r.state.Progress = chat.RunProgress{
 		EndReason:        stop,
 		CompletedTurns:   r.summary.TurnCount,
 		ToolCalls:        r.summary.ToolCalls,
 		ToolErrors:       r.summary.ToolErrors,
 		LengthRecoveries: r.summary.LengthRecoveries,
 	}
-	end := agentgo.Event{Type: agentgo.EventAgentEnd, State: &r.state, Summary: &r.summary, Timestamp: time.Now()}
+	end := chat.Event{Type: chat.EventAgentEnd, State: &r.state, Summary: &r.summary, Timestamp: time.Now()}
 	r.emit(end)
 	e.summary = &r.summary
 	e.runErr = err
@@ -114,7 +115,7 @@ func (e *Execution) runPi(ctx context.Context, timing *executionOperations, runI
 
 // All recording and callbacks are serialized, including concurrent summary
 // requests. Recording errors remain advisory and cannot abort a review.
-func (r *piRun) emit(ev agentgo.Event) {
+func (r *piRun) emit(ev chat.Event) {
 	r.events.Lock()
 	defer r.events.Unlock()
 	if ev.Timestamp.IsZero() {
@@ -124,35 +125,35 @@ func (r *piRun) emit(ev agentgo.Event) {
 		r.recordingError(r.localRun.Record(recordableEvent(ev)))
 	}
 	r.timing.observe(ev)
-	if ev.Type == agentgo.EventAgentEnd || (ev.Type == agentgo.EventError && errors.Is(ev.Err, errExplorationExpired)) {
+	if ev.Type == chat.EventAgentEnd || (ev.Type == chat.EventError && errors.Is(ev.Err, errExplorationExpired)) {
 		return
 	}
 	emitExecutionEvent(r.spec.Events, r.recorder, ev, r.runID)
-	if ev.Type == agentgo.EventToolExecEnd && ev.Tool != tool.TaskDone.Name() {
+	if ev.Type == chat.EventToolExecEnd && ev.Tool != tool.TaskDone.Name() {
 		r.recorder.finishTool(ev.ToolID)
 	}
 }
 
-func (r *piRun) commit(messages ...agentgo.AgentMessage) {
+func (r *piRun) commit(messages ...chat.AgentMessage) {
 	if len(messages) == 0 {
 		return
 	}
 	r.state.Messages = append(r.state.Messages, messages...)
 	r.materials.Observe(messages)
 	for _, m := range messages {
-		r.emit(agentgo.Event{Type: agentgo.EventMessageEnd, Message: m})
+		r.emit(chat.Event{Type: chat.EventMessageEnd, Message: m})
 	}
 }
 
 func (r *piRun) prepare(ctx context.Context, req pi.PrepareRequestContext) (*pi.AgentRequestUpdate, error) {
 	turn := r.summary.TurnCount + 1
-	r.call = agentgo.Execution{Kind: agentgo.ExecutionKindModel, ID: fmt.Sprintf("model-%d", turn), TurnIndex: turn, Attempt: 1}
+	r.call = chat.Execution{Kind: chat.ExecutionKindModel, ID: fmt.Sprintf("model-%d", turn), TurnIndex: turn, Attempt: 1}
 
 	if r.pending != "" {
-		r.commit(agentgo.UserMsg(r.pending))
+		r.commit(chat.UserMsg(r.pending))
 		r.pending = ""
 	}
-	extra, err := r.beforeTurn(ctx, agentgo.BeforeTurnContext{TurnIndex: turn, Context: agentgo.AgentContext{Messages: r.state.Messages}})
+	extra, err := r.beforeTurn(ctx, chat.BeforeTurnContext{TurnIndex: turn, Context: chat.AgentContext{Messages: r.state.Messages}})
 	if err != nil {
 		return nil, err
 	}
@@ -174,7 +175,7 @@ func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.Transcrip
 	// so that the router and compactor see the same schemas PiG validates.
 	if r.specs == nil {
 		for _, schema := range ai.GetCurrentTools(transcript.Messages()) {
-			r.specs = append(r.specs, agentgo.ToolSpec{Name: schema.Name, Description: schema.Description, Parameters: schema.Parameters})
+			r.specs = append(r.specs, chat.ToolSpec{Name: schema.Name, Description: schema.Description, Parameters: schema.Parameters})
 		}
 	}
 	result, err := r.request(ctx)
@@ -184,7 +185,7 @@ func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.Transcrip
 	r.response = result.Message
 	r.state.TotalUsage.Add(r.response.Usage)
 	switch r.response.StopReason {
-	case agentgo.StopReasonError, agentgo.StopReasonAborted, agentgo.StopReasonSafety:
+	case chat.StopReasonError, chat.StopReasonAborted, chat.StopReasonSafety:
 		return nil, fmt.Errorf("model stopped without completing the turn: %s", r.response.StopReason)
 	}
 	answer := &ai.AssistantMessage{Model: r.spec.Model, StopReason: ai.StopReasonStop}
@@ -199,7 +200,7 @@ func (r *piRun) stream(ctx context.Context, _ *ai.Model, transcript ai.Transcrip
 		answer.Content = append(answer.Content, call)
 		answer.StopReason = ai.StopReasonToolUse
 	}
-	if r.response.StopReason == agentgo.StopReasonLength {
+	if r.response.StopReason == chat.StopReasonLength {
 		answer.StopReason = ai.StopReasonLength
 	}
 	stream := ai.NewAssistantMessageEventStream()
@@ -225,13 +226,13 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 	}
 	r.summary.TurnCount++
 	r.commit(r.response)
-	trigger := agentgo.StopTriggerEndTurn
-	var results []agentgo.ToolResult
+	trigger := chat.StopTriggerEndTurn
+
 	for i, reply := range turn.ToolResults {
 		result := toolResult(reply.ToolCallID, reply.ToolName, reply.Text(), reply.IsError)
-		results = append(results, result)
+
 		if !reply.IsError && r.shouldStopAfterTool(reply.ToolName) {
-			trigger = agentgo.StopTriggerAfterTool
+			trigger = chat.StopTriggerAfterTool
 		}
 		r.summary.ToolCalls++
 		if reply.IsError {
@@ -239,31 +240,31 @@ func (r *piRun) finishTurn(ctx context.Context, turn pi.AgentTurnContext) (*pi.A
 		}
 		r.commit(decodeToolMessage(calls[i], result))
 	}
-	ev := agentgo.Event{Type: agentgo.EventModelResponse, Execution: &r.call, Message: r.response, ToolResults: results}
+	ev := chat.Event{Type: chat.EventModelResponse, Execution: &r.call, Message: r.response}
 	action := pi.AgentTurnEnd
 	switch {
-	case r.response.StopReason == agentgo.StopReasonLength:
+	case r.response.StopReason == chat.StopReasonLength:
 		limit := 3
 		if n := r.spec.MaxLengthRecoveries; n != nil {
 			limit = max(0, *n)
 		}
 		willRecover := r.summary.LengthRecoveries < limit && r.summary.TurnCount < r.spec.MaxTurns
-		ev.LengthRecovery = &agentgo.LengthRecoveryInfo{Count: r.summary.LengthRecoveries, Limit: limit, WillRecover: willRecover}
+		ev.LengthRecovery = &chat.LengthRecoveryInfo{Count: r.summary.LengthRecoveries, Limit: limit, WillRecover: willRecover}
 		if willRecover {
 			r.summary.LengthRecoveries++
 			r.pending = "The previous response was cut off. Continue from where you stopped."
 			action = pi.AgentTurnContinue
 		}
-	case len(results) > 0 && trigger != agentgo.StopTriggerAfterTool:
+	case len(turn.ToolResults) > 0 && trigger != chat.StopTriggerAfterTool:
 		action = pi.AgentTurnContinue
 	default:
-		decision := r.stopGuard(ctx, agentgo.StopInfo{Trigger: trigger})
+		decision := r.stopGuard(ctx, chat.StopInfo{Trigger: trigger})
 		if !decision.Allow {
 			r.pending = decision.InjectMessage
 			action = pi.AgentTurnContinue
 		}
 	}
 	r.emit(ev)
-	r.emit(agentgo.Event{Type: agentgo.EventTurnEnd, TurnIndex: r.call.TurnIndex, Message: r.response, ToolResults: results})
+	r.emit(chat.Event{Type: chat.EventTurnEnd, TurnIndex: r.call.TurnIndex, Message: r.response})
 	return &pi.AgentTurnDecision{Action: action}, nil
 }

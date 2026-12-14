@@ -1,14 +1,14 @@
 package msg
 
-import "github.com/compforge/agentgo"
+import chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 // MaterialMessage lets caller-owned messages register reusable content and
 // project references without exposing their domain types to Harness.
 // WithMaterialReference must clone the message. An empty ref clears only the
 // request-local reference, preserving any committed compaction.
 type MaterialMessage interface {
-	agentgo.AgentMessage
-	MaterialArtifact() agentgo.Artifact
+	chat.AgentMessage
+	MaterialArtifact() chat.Artifact
 	MaterialReference() string
 	MaterialVisible() bool
 	WithMaterialReference(ref string) MaterialMessage
@@ -16,7 +16,7 @@ type MaterialMessage interface {
 
 // TransformMaterials only reuses a body registered and visible in this request.
 // Historical registration never licenses a dangling reference.
-func TransformMaterials(input agentgo.ProjectInput) []agentgo.AgentMessage {
+func TransformMaterials(input chat.ProjectInput) []chat.AgentMessage {
 	artifacts := Artifacts(input.Messages)
 	if input.Artifacts != nil {
 		artifacts = input.Artifacts.ListArtifacts()
@@ -24,12 +24,12 @@ func TransformMaterials(input agentgo.ProjectInput) []agentgo.AgentMessage {
 	return ProjectMaterials(input.Messages, artifacts)
 }
 
-func ProjectMaterials(messages []agentgo.AgentMessage, artifacts []agentgo.Artifact) []agentgo.AgentMessage {
+func ProjectMaterials(messages []chat.AgentMessage, artifacts []chat.Artifact) []chat.AgentMessage {
 	registered := make(map[string]bool, len(artifacts))
 	for _, artifact := range artifacts {
 		registered[artifact.ID()] = true
 	}
-	out := append([]agentgo.AgentMessage(nil), messages...)
+	out := append([]chat.AgentMessage(nil), messages...)
 	seen := make(map[string]string)
 	for i, message := range out {
 		original, ok := message.(MaterialMessage)

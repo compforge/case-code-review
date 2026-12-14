@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/console"
@@ -18,7 +18,7 @@ import (
 // when text-based matching fails, then retries ResolveComment with the new snippet.
 // Returns (success, response, requestMessages) so the caller can record session
 // history and track token usage. Response and messages are nil on early exits.
-func ReLocateComment(ctx context.Context, cm *Finding, d *change.Change, client agentgo.ChatModel, task *template.LlmConversation, maxTokens int) (bool, *agentgo.LLMResponse, []agentgo.Message) {
+func ReLocateComment(ctx context.Context, cm *Finding, d *change.Change, client chat.ChatModel, task *template.LlmConversation, maxTokens int) (bool, *chat.LLMResponse, []chat.Message) {
 	if task == nil || len(task.Messages) == 0 {
 		return false, nil, nil
 	}
@@ -29,16 +29,16 @@ func ReLocateComment(ctx context.Context, cm *Finding, d *change.Change, client 
 		defer cancel()
 	}
 
-	messages := make([]agentgo.Message, 0, len(task.Messages))
+	messages := make([]chat.Message, 0, len(task.Messages))
 	for _, m := range task.Messages {
 		content := m.Content
 		content = strings.ReplaceAll(content, "{diff}", d.Diff)
 		content = strings.ReplaceAll(content, "{existing_code}", cm.ExistingCode)
 		content = strings.ReplaceAll(content, "{suggestion_content}", cm.Content)
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 
-	resp, err := llm.Call(ctx, client, agentgo.LLMRequest{Messages: messages, Config: &agentgo.CallConfig{MaxTokens: maxTokens, ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(task.ReasoningEffort))}})
+	resp, err := llm.Call(ctx, client, chat.LLMRequest{Messages: messages, Config: &chat.CallConfig{MaxTokens: maxTokens, ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(task.ReasoningEffort))}})
 	if err != nil {
 		fmt.Fprintf(console.Out(), "[ccr] Re-location LLM call failed for %s: %v\n", cm.Path, err)
 		return false, resp, messages

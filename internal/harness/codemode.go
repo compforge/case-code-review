@@ -10,7 +10,8 @@ import (
 
 	"github.com/Pi-in-Go/PiG/ai"
 	"github.com/Pi-in-Go/PiG/codemode"
-	"github.com/compforge/agentgo"
+
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // CodeMode shares compiled WASM across units. Sandbox calls inherit only the
@@ -29,7 +30,7 @@ type codeScope struct {
 	closed bool
 }
 
-func NewCodeMode(children []agentgo.Tool) (*CodeMode, error) {
+func NewCodeMode(children []chat.Tool) (*CodeMode, error) {
 	var tools []codemode.Tool
 	var desc strings.Builder
 	desc.WriteString("Run an async JavaScript function body. Use await tools[name](args) and return only the JSON evidence needed.")
@@ -90,7 +91,7 @@ func (c *CodeMode) Execute(ctx context.Context, raw json.RawMessage) (json.RawMe
 }
 
 // +spec=`Child calls are scoped to one script. Only its returned value enters the conversation, so hidden source reads never suppress a later direct read.`
-func (s *codeScope) execute(ctx context.Context, t agentgo.Tool, args json.RawMessage) (json.RawMessage, error) {
+func (s *codeScope) execute(ctx context.Context, t chat.Tool, args json.RawMessage) (json.RawMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
@@ -105,13 +106,13 @@ func (s *codeScope) execute(ctx context.Context, t agentgo.Tool, args json.RawMe
 	s.calls++
 	id := fmt.Sprintf("%s/child-%d", s.parent, s.calls)
 	coord := s.run.toolID(id, s.parent)
-	call := agentgo.ToolCall{ID: id, Name: t.Name(), Args: args}
+	call := chat.ToolCall{ID: id, Name: t.Name(), Args: args}
 	s.run.startTool(coord, call)
 	validated, err := ai.ValidateToolArgumentsSchema(t.Name(), t.Schema(), args)
-	var result agentgo.ToolResult
+	var result chat.ToolResult
 	if err == nil {
 		call.Args = validated
-		result, err = s.run.invoke(ctx, t, agentgo.ToolExecution{Execution: coord, Call: call})
+		result, err = s.run.invoke(ctx, t, chat.ToolExecution{Execution: coord, Call: call})
 	}
 	if err != nil {
 		result = toolResult(id, t.Name(), err.Error(), true)

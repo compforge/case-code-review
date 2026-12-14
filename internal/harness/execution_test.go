@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -19,14 +19,14 @@ import (
 )
 
 func TestExecutionCompletesWithTaskDone(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
-		toolCallResponse("task_done", `{}`, &agentgo.Usage{Input: 10, Output: 2, TotalTokens: 12}),
+	client := &scriptedClient{responses: []*chat.LLMResponse{
+		toolCallResponse("task_done", `{}`, &chat.Usage{Input: 10, Output: 2, TotalTokens: 12}),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
 		Model:     "review-model",
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review this unit")},
 		ToolDefs:  []llm.ToolDef{toolDef("task_done")},
 		MaxTurns:  1,
 		MaxTokens: 512,
@@ -54,7 +54,7 @@ func TestExecutionCompletesWithTaskDone(t *testing.T) {
 }
 
 func TestExecutionCompletesWithDomainTerminalTool(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("submit-1", "submit_result", `{"items":[]}`, nil),
 	}}
 	handler := toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
@@ -66,7 +66,7 @@ func TestExecutionCompletesWithDomainTerminalTool(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:        client,
-		Messages:         []agentgo.AgentMessage{msg.Text("user", "produce a result")},
+		Messages:         []chat.AgentMessage{msg.Text("user", "produce a result")},
 		ToolDefs:         []llm.ToolDef{toolDef("submit_result")},
 		ToolHandler:      handler,
 		CompletionTool:   "submit_result",
@@ -86,7 +86,7 @@ func TestExecutionCompletesWithDomainTerminalTool(t *testing.T) {
 }
 
 func TestExecutionKeepsRunningAfterRejectedTerminalSubmission(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("submit-1", "submit_result", `{"items":[{}]}`, nil),
 		toolCallResponseID("submit-2", "submit_result", `{"items":[]}`, nil),
 	}}
@@ -104,7 +104,7 @@ func TestExecutionKeepsRunningAfterRejectedTerminalSubmission(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:      client,
-		Messages:       []agentgo.AgentMessage{msg.Text("user", "produce a result")},
+		Messages:       []chat.AgentMessage{msg.Text("user", "produce a result")},
 		ToolDefs:       []llm.ToolDef{toolDef("submit_result")},
 		ToolHandler:    handler,
 		CompletionTool: "submit_result",
@@ -126,12 +126,12 @@ func TestNewExecutionValidatesInputAndRunsOnce(t *testing.T) {
 	if _, err := NewExecution(ExecutionSpec{}); err == nil {
 		t.Fatal("missing LLM client must be rejected at construction")
 	}
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponse("task_done", `{}`, nil),
 	}}
 	execution, err := NewExecution(ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 		MaxTurns:  1,
 	})
 	if err != nil {
@@ -148,13 +148,13 @@ func TestNewExecutionValidatesInputAndRunsOnce(t *testing.T) {
 func TestExecutionContinuesFromPriorCommittedContext(t *testing.T) {
 	session := &LoopSession{}
 	defer session.Close()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("done-1", "task_done", `{}`, nil),
 		toolCallResponseID("done-2", "task_done", `{}`, nil),
 	}}
 	first, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client, LoopSession: session,
-		Messages: []agentgo.AgentMessage{msg.Text("user", "first hypothesis")},
+		Messages: []chat.AgentMessage{msg.Text("user", "first hypothesis")},
 		ToolDefs: []llm.ToolDef{toolDef("task_done")},
 		MaxTurns: 1,
 	})
@@ -163,7 +163,7 @@ func TestExecutionContinuesFromPriorCommittedContext(t *testing.T) {
 	}
 	second, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:   client,
-		Messages:    []agentgo.AgentMessage{msg.Text("user", "second hypothesis")},
+		Messages:    []chat.AgentMessage{msg.Text("user", "second hypothesis")},
 		ToolDefs:    []llm.ToolDef{toolDef("task_done")},
 		MaxTurns:    1,
 		LoopSession: session,
@@ -185,14 +185,14 @@ func TestExecutionContinuesFromPriorCommittedContext(t *testing.T) {
 }
 
 func TestExecutionRequiresTaskDoneBeforeNaturalStop(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		textResponse("I am finished."),
 		toolCallResponse("task_done", `{}`, nil),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review this unit")},
 		ToolDefs:  []llm.ToolDef{toolDef("task_done")},
 		MaxTurns:  2,
 	})
@@ -214,13 +214,13 @@ func TestExecutionRequiresTaskDoneBeforeNaturalStop(t *testing.T) {
 }
 
 func TestExecutionAllowsConfiguredNaturalCompletion(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		textResponse("No material work remains."),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:         client,
-		Messages:          []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:          []chat.AgentMessage{msg.Text("user", "review this unit")},
 		MaxTurns:          3,
 		NaturalCompletion: true,
 	})
@@ -242,7 +242,7 @@ func TestExecutionStopsAfterAcceptedWrapUpResultInNaturalMode(t *testing.T) {
 		return "ok", nil
 	}))
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "echo", `{}`, nil),
 		toolCallResponseID("call-2", "submit_result", `{"items":[]}`, nil),
 	}}
@@ -255,7 +255,7 @@ func TestExecutionStopsAfterAcceptedWrapUpResultInNaturalMode(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("echo"), toolDef("submit_result"),
 		},
@@ -288,7 +288,7 @@ func TestExecutionNaturalCompletionFinalCorrectionKeepsTools(t *testing.T) {
 	provider := &fileReadProvider{body: "ok"}
 	registry.Register(provider)
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-2", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		textResponse("No mature result remains."),
@@ -296,7 +296,7 @@ func TestExecutionNaturalCompletionFinalCorrectionKeepsTools(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:          client,
-		Messages:           []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:           []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs:           []llm.ToolDef{toolDef("read_files"), toolDef("submit_result")},
 		Tools:              registry,
 		MaxTurns:           10,
@@ -325,14 +325,14 @@ func TestExecutionNaturalCompletionFinalCorrectionKeepsTools(t *testing.T) {
 }
 
 func TestExecutionRejectsTaskDoneUntilDomainCompletion(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("done-1", "task_done", `{}`, nil),
 		toolCallResponseID("done-2", "task_done", `{}`, nil),
 	}}
 	checks := 0
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "assess every item")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "assess every item")},
 		ToolDefs:  []llm.ToolDef{toolDef("task_done")},
 		MaxTurns:  2,
 		CompletionCheck: func(context.Context) (bool, string) {
@@ -353,13 +353,13 @@ func TestExecutionRejectsTaskDoneUntilDomainCompletion(t *testing.T) {
 }
 
 func TestExecutionReportsTurnBudgetAsTruncation(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		textResponse("I am finished."),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review this unit")},
 		MaxTurns:  1,
 	})
 	if err != nil {
@@ -377,13 +377,13 @@ func TestExecutionAdaptsRegistryTools(t *testing.T) {
 	}))
 	registry.Freeze()
 
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponse("echo", `{"value":"ok"}`, nil),
 		toolCallResponse("task_done", `{}`, nil),
 	}}
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "use echo")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "use echo")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("echo"),
 			toolDef("task_done"),
@@ -414,9 +414,9 @@ func TestExecutionAdaptsRegistryTools(t *testing.T) {
 }
 
 func TestExecutionConnectsHandlerSessionAndEvents(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
-		toolCallResponse("code_comment", `{"path":"a.go"}`, &agentgo.Usage{TotalTokens: 7}),
-		toolCallResponse("task_done", `{}`, &agentgo.Usage{TotalTokens: 3}),
+	client := &scriptedClient{responses: []*chat.LLMResponse{
+		toolCallResponse("code_comment", `{"path":"a.go"}`, &chat.Usage{TotalTokens: 7}),
+		toolCallResponse("task_done", `{}`, &chat.Usage{TotalTokens: 3}),
 	}}
 	client.responses[0].Message.Metadata["route_endpoint"] = "route-a"
 
@@ -441,7 +441,7 @@ func TestExecutionConnectsHandlerSessionAndEvents(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:   client,
-		Messages:    []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:    []chat.AgentMessage{msg.Text("user", "review this unit")},
 		ToolDefs:    []llm.ToolDef{toolDef("code_comment"), toolDef("task_done")},
 		ToolHandler: handler,
 		Session:     history,
@@ -493,14 +493,14 @@ func TestExecutionSkipsFileReadAlreadyCoveredByEarlierRead(t *testing.T) {
 	registry.Register(provider)
 	registry.Freeze()
 
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-2", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-3", "task_done", `{}`, nil),
 	}}
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review this unit")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("read_files"),
 			toolDef("task_done"),
@@ -553,14 +553,14 @@ func TestContextPromotesFileReadResultBackToDomainMessage(t *testing.T) {
 	result := tool.EncodeFileReadResults([]string{
 		"File: pkg/a.go (Total lines: 3)\nIS_TRUNCATED: false\nLINE_RANGE: 1-3\n1|package a\n",
 	})
-	wire := agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(result)}, Metadata: map[string]any{"tool_call_id": "call-1"}}
+	wire := chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(result)}, Metadata: map[string]any{"tool_call_id": "call-1"}}
 
 	wire.Metadata = map[string]any{
 		"tool_name":    msg.FileReadToolName,
 		"tool_call_id": "call-1",
 	}
 
-	normalized, _ := normalizeContextMessages([]agentgo.AgentMessage{wire})
+	normalized, _ := normalizeContextMessages([]chat.AgentMessage{wire})
 	if len(normalized) != 1 {
 		t.Fatalf("normalized messages = %d", len(normalized))
 	}
@@ -580,13 +580,13 @@ func TestContextPromotesFileReadResultBackToDomainMessage(t *testing.T) {
 }
 
 func TestContextUsesToolCallArgumentsWhenPromotingResult(t *testing.T) {
-	assistant := agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{agentgo.TextBlock("")}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: "search-1", Name: msg.CodeSearchToolName, Args: json.RawMessage(`{"searches":[{"query":"NewExecution","syntax":"literal"}]}`)}))}
+	assistant := chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{chat.TextBlock("")}, chat.ToolCallBlock(chat.ToolCall{ID: "search-1", Name: msg.CodeSearchToolName, Args: json.RawMessage(`{"searches":[{"query":"NewExecution","syntax":"literal"}]}`)}))}
 
-	result := agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(tool.EncodeCodeSearchResults([]string{"File: internal/harness/execution.go\nMatch lines: 1\n10|func NewExecution\n"}))}, Metadata: map[string]any{"tool_call_id": "search-1"}}
+	result := chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(tool.EncodeCodeSearchResults([]string{"File: internal/harness/execution.go\nMatch lines: 1\n10|func NewExecution\n"}))}, Metadata: map[string]any{"tool_call_id": "search-1"}}
 
 	result.Metadata = map[string]any{"tool_call_id": "search-1"}
 
-	normalized, changed := normalizeContextMessages([]agentgo.AgentMessage{assistant, result})
+	normalized, changed := normalizeContextMessages([]chat.AgentMessage{assistant, result})
 	if !changed || len(normalized) != 2 {
 		t.Fatalf("normalized=%d changed=%t", len(normalized), changed)
 	}
@@ -605,11 +605,11 @@ func TestBaselineFileDoesNotCoverCurrentFileRead(t *testing.T) {
 		t.Fatal("baseline result was not promoted")
 	}
 	manager := newContextManager(ExecutionSpec{FileDedupEnabled: true}, nil)
-	projection, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: []agentgo.AgentMessage{baseline}}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(context.Background(), chat.CompactInput{Messages: []chat.AgentMessage{baseline}}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.Project(t.Context(), agentgo.ProjectInput{Messages: projection.Messages}); err != nil {
+	if _, err := manager.Project(t.Context(), chat.ProjectInput{Messages: projection.Messages}); err != nil {
 		t.Fatal(err)
 	}
 	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); covered {
@@ -626,7 +626,7 @@ func TestFileContextAdmissionDoesNotSuppressSourceRead(t *testing.T) {
 	if _, covered := manager.coveredFileRead(tool.FileReadRequest{FilePath: "pkg/a.go"}); covered {
 		t.Fatal("outline navigation must not suppress an exact source read")
 	}
-	items := agentgo.CollectContextItems([]agentgo.AgentMessage{contextMessage})
+	items := chat.CollectContextItems([]chat.AgentMessage{contextMessage})
 	if len(items) != 2 || items[0].Identity != "pkg/a.go" || items[0].Representation != "outline" ||
 		items[0].Reason != "callee" || items[0].Ref != "pkg/a.go::A" ||
 		items[1].Identity != "pkg/b.go" || items[1].Representation != "reference" ||
@@ -642,13 +642,13 @@ func TestExecutionSkipsFileReadAlreadyCoveredByPreload(t *testing.T) {
 	registry.Register(provider)
 	registry.Freeze()
 
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-2", "task_done", `{}`, nil),
 	}}
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages: []agentgo.AgentMessage{
+		Messages: []chat.AgentMessage{
 			msg.Text("user", "review this unit"),
 			msg.NewFile("pkg/a.go", 1, 3, 3, body).ConfigurePresentation("code under review", ""),
 		},
@@ -687,7 +687,7 @@ func TestSearchSymbolContextIsVisibleToFileReadDedup(t *testing.T) {
 		Content:   content,
 	})
 	manager := newContextManager(ExecutionSpec{FileDedupEnabled: true}, nil)
-	manager.visibleFiles = visibleFilesIn([]agentgo.AgentMessage{search})
+	manager.visibleFiles = visibleFilesIn([]chat.AgentMessage{search})
 	result, covered := manager.coveredFileRead(tool.FileReadRequest{
 		FilePath: "pkg/a.go", StartLine: 3, EndLine: 5,
 	})
@@ -696,7 +696,7 @@ func TestSearchSymbolContextIsVisibleToFileReadDedup(t *testing.T) {
 	}
 
 	compacted, _ := search.(*msg.SearchBatch).Compact(0)
-	if files := visibleFilesIn([]agentgo.AgentMessage{compacted}); len(files) != 0 {
+	if files := visibleFilesIn([]chat.AgentMessage{compacted}); len(files) != 0 {
 		t.Fatalf("compacted search still exposed source ranges: %#v", files)
 	}
 }
@@ -709,13 +709,13 @@ func TestExecutionRunsOnlyUncoveredMembersOfFileReadBatch(t *testing.T) {
 	registry.Register(provider)
 	registry.Freeze()
 
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"},{"file_path":"pkg/b.go"}]}`, nil),
 		toolCallResponseID("call-2", "task_done", `{}`, nil),
 	}}
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages: []agentgo.AgentMessage{
+		Messages: []chat.AgentMessage{
 			msg.Text("user", "review this unit"),
 			msg.NewFile("pkg/a.go", 1, 3, 3, preload),
 		},
@@ -742,25 +742,25 @@ func TestContextCompactsOldestHistoryAndCommitsProjection(t *testing.T) {
 	content := func(path string) string {
 		return fmt.Sprintf("File: %s (Total lines: 80)\n%s", path, strings.Repeat("1|source evidence for review\n", 80))
 	}
-	messages := []agentgo.AgentMessage{
+	messages := []chat.AgentMessage{
 		msg.Text("system", "stable system"),
 		msg.Text("user", "stable task"),
 		msg.NewFile("a.go", 1, 80, 80, content("a.go")),
 		msg.NewFile("b.go", 1, 80, 80, content("b.go")),
 		msg.NewFile("c.go", 1, 80, 80, content("c.go")),
 	}
-	full := agentcontext.EstimateTotal(messages)
-	tail := append([]agentgo.AgentMessage(nil), messages...)
+	full := memory.EstimateTotal(messages)
+	tail := append([]chat.AgentMessage(nil), messages...)
 	compacted, _ := tail[len(tail)-1].(*msg.File).Compact(0)
 	tail[len(tail)-1] = compacted
-	afterTail := agentcontext.EstimateTotal(tail)
+	afterTail := memory.EstimateTotal(tail)
 	limit := (full + afterTail) / 2
 	manager := newContextManager(ExecutionSpec{
 		ContextWindow:    limit * 5 / 4,
 		FileEvictEnabled: true,
 	}, &scriptedClient{})
 
-	projection, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(context.Background(), chat.CompactInput{Messages: messages}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,8 +768,8 @@ func TestContextCompactsOldestHistoryAndCommitsProjection(t *testing.T) {
 	if !projection.Changed || len(committed) != len(messages) {
 		t.Fatalf("projection did not commit compaction: %+v", projection)
 	}
-	if projection.Compaction == nil || projection.Compaction.Reason != agentgo.CompactReasonThreshold || projection.Compaction.Committed {
-		t.Fatalf("projection lost AgentGo compaction details: %+v", projection.Compaction)
+	if projection.Compaction == nil || projection.Compaction.Reason != chat.CompactReasonThreshold || projection.Compaction.Committed {
+		t.Fatalf("projection lost PiG compaction details: %+v", projection.Compaction)
 	}
 	for i := 3; i < 5; i++ {
 		if text := committed[i].TextContent(); strings.Contains(text, "compacted to a reference") {
@@ -780,12 +780,12 @@ func TestContextCompactsOldestHistoryAndCommitsProjection(t *testing.T) {
 		t.Fatalf("oldest compaction = %q, want reference", text)
 	}
 
-	second, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: committed}, agentgo.CompactReasonThreshold)
+	second, err := manager.Compact(context.Background(), chat.CompactInput{Messages: committed}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstWire := agentgo.ToMessages(projection.Messages)
-	secondWire := agentgo.ToMessages(second.Messages)
+	firstWire := chat.ToMessages(projection.Messages)
+	secondWire := chat.ToMessages(second.Messages)
 	if firstWire[0].TextContent() != secondWire[0].TextContent() ||
 		firstWire[1].TextContent() != secondWire[1].TextContent() {
 		t.Fatal("stable prompt prefix changed after committed compaction")
@@ -801,10 +801,10 @@ func TestMessagePriorityOverridesRecencyDuringCompaction(t *testing.T) {
 	high := msg.NewFile("changed.go", 1, 400, 400, full("changed.go")).
 		ConfigurePresentation("code under review", "File outline: changed.go\n- func Changed()").
 		ConfigurePriority(20)
-	messages := []agentgo.AgentMessage{low, high}
+	messages := []chat.AgentMessage{low, high}
 
-	manager := newContextManager(ExecutionSpec{ContextWindow: agentcontext.EstimateTotal(messages) * 15 / 16, FileEvictEnabled: true}, &scriptedClient{})
-	result, err := manager.Compact(t.Context(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
+	manager := newContextManager(ExecutionSpec{ContextWindow: memory.EstimateTotal(messages) * 15 / 16, FileEvictEnabled: true}, &scriptedClient{})
+	result, err := manager.Compact(t.Context(), chat.CompactInput{Messages: messages}, chat.CompactReasonThreshold)
 	projected := result.Messages
 	if err != nil {
 		t.Fatal(err)
@@ -821,17 +821,17 @@ func TestContextFirstProjectionLetsFileChooseOutline(t *testing.T) {
 	content := "File: large.go (Total lines: 160)\n" + strings.Repeat("1|source evidence for review\n", 160)
 	file := msg.NewFile("large.go", 1, 160, 160, content).
 		ConfigurePresentation("code under review", "File outline: large.go (go)\n- func Review()")
-	messages := []agentgo.AgentMessage{
+	messages := []chat.AgentMessage{
 		msg.Text("system", "stable system"),
 		msg.Text("user", "stable task"),
 		file,
 	}
-	full := agentcontext.EstimateTotal(messages)
+	full := memory.EstimateTotal(messages)
 	roomy := newContextManager(ExecutionSpec{
 		ContextWindow:    full * 2,
 		FileEvictEnabled: true,
 	}, &scriptedClient{})
-	fullProjection, err := roomy.Compact(context.Background(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
+	fullProjection, err := roomy.Compact(context.Background(), chat.CompactInput{Messages: messages}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -840,17 +840,17 @@ func TestContextFirstProjectionLetsFileChooseOutline(t *testing.T) {
 		t.Fatalf("roomy first projection must keep the full File: %q", text)
 	}
 
-	outlineMessages := append([]agentgo.AgentMessage(nil), messages...)
+	outlineMessages := append([]chat.AgentMessage(nil), messages...)
 	outline, _ := file.Compact(0.9)
 	outlineMessages[2] = outline
-	afterOutline := agentcontext.EstimateTotal(outlineMessages)
+	afterOutline := memory.EstimateTotal(outlineMessages)
 	limit := (full + afterOutline) / 2
 	manager := newContextManager(ExecutionSpec{
 		ContextWindow:    limit * 5 / 4,
 		FileEvictEnabled: true,
 	}, &scriptedClient{})
 
-	projection, err := manager.Compact(context.Background(), agentgo.CompactInput{Messages: messages}, agentgo.CompactReasonThreshold)
+	projection, err := manager.Compact(context.Background(), chat.CompactInput{Messages: messages}, chat.CompactReasonThreshold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -874,7 +874,7 @@ func TestContextFirstProjectionLetsFileChooseOutline(t *testing.T) {
 func TestRawSurvivesFileDedupProjection(t *testing.T) {
 	older := msg.NewFile("a.go", 1, 2, 2, "File: a.go (Total lines: 2)\n1|old source\n2|body")
 	newer := msg.NewFile("a.go", 1, 3, 3, "File: a.go (Total lines: 3)\n1|new source\n2|body\n3|more")
-	messages := []agentgo.AgentMessage{older, newer}
+	messages := []chat.AgentMessage{older, newer}
 
 	projected, compacted := msg.DedupFiles(messages)
 	if compacted != 1 {
@@ -898,14 +898,14 @@ func TestExecutionWrapUpKeepsToolsAndBlocksInvestigation(t *testing.T) {
 	provider := &fileReadProvider{body: "unexpected"}
 	registry.Register(provider)
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-2", "task_done", `{}`, nil),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:          client,
-		Messages:           []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:           []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs:           []llm.ToolDef{toolDef("read_files"), toolDef("submit_result"), toolDef("task_done")},
 		Tools:              registry,
 		MaxTurns:           2,
@@ -933,7 +933,7 @@ func TestExecutionWrapUpKeepsToolsAndBlocksInvestigation(t *testing.T) {
 }
 
 func TestExecutionWrapUpResultSubmissionRequestsFinalCompletion(t *testing.T) {
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "submit_result", `{"items":[]}`, nil),
 		toolCallResponseID("call-2", "task_done", `{}`, nil),
 	}}
@@ -946,7 +946,7 @@ func TestExecutionWrapUpResultSubmissionRequestsFinalCompletion(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("read_files"), toolDef("submit_result"), toolDef("task_done"),
 		},
@@ -976,7 +976,7 @@ func TestExecutionWrapUpStopsAfterOneIgnoredCompletionTurn(t *testing.T) {
 	provider := &fileReadProvider{body: "unexpected"}
 	registry.Register(provider)
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-2", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("call-3", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
@@ -985,7 +985,7 @@ func TestExecutionWrapUpStopsAfterOneIgnoredCompletionTurn(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:          client,
-		Messages:           []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:           []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs:           []llm.ToolDef{toolDef("read_files"), toolDef("task_done")},
 		Tools:              registry,
 		MaxTurns:           10,
@@ -1023,13 +1023,13 @@ func TestExecutionRunsFileReadWhenPreloadOnlyPartiallyCoversRange(t *testing.T) 
 	registry.Register(provider)
 	registry.Freeze()
 
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "read_files", `{"reads":[{"file_path":"pkg/a.go","start_line":1,"end_line":20}]}`, nil),
 		toolCallResponseID("call-2", "task_done", `{}`, nil),
 	}}
 	_, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages: []agentgo.AgentMessage{
+		Messages: []chat.AgentMessage{
 			msg.Text("user", "review this unit"),
 			msg.NewFile("pkg/a.go", 10, 20, 30, "File: pkg/a.go (Total lines: 30)\nLINE_RANGE: 10-20\n10|func F() {}\n"),
 		},
@@ -1050,13 +1050,13 @@ func TestExecutionRunsFileReadWhenPreloadOnlyPartiallyCoversRange(t *testing.T) 
 func TestExecutionContextEvictsWithoutMutatingInput(t *testing.T) {
 	content := "File: pkg/large.go (Total lines: 200)\n" + strings.Repeat("1|some code content\n", 200)
 	file := msg.NewFile("pkg/large.go", 1, 200, 200, content)
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponse("task_done", `{}`, nil),
 	}}
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel:        client,
-		Messages:         []agentgo.AgentMessage{msg.Text("user", "review"), file},
+		Messages:         []chat.AgentMessage{msg.Text("user", "review"), file},
 		ToolDefs:         []llm.ToolDef{toolDef("task_done")},
 		MaxTurns:         1,
 		ContextWindow:    100,
@@ -1089,15 +1089,15 @@ func TestExecutionContextEvictsWithoutMutatingInput(t *testing.T) {
 
 func TestExecutionUsesSummaryAndRecordsItsUsage(t *testing.T) {
 	long := strings.Repeat("review evidence and reasoning ", 30)
-	messages := make([]agentgo.AgentMessage, 0, 8)
+	messages := make([]chat.AgentMessage, 0, 8)
 	for range 8 {
 		messages = append(messages, msg.Text("user", long))
 	}
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		textResponse("<summary>preserve the confirmed review facts</summary>"),
-		toolCallResponse("task_done", `{}`, &agentgo.Usage{TotalTokens: 7}),
+		toolCallResponse("task_done", `{}`, &chat.Usage{TotalTokens: 7}),
 	}}
-	client.responses[0].Message.Usage = &agentgo.Usage{TotalTokens: 5}
+	client.responses[0].Message.Usage = &chat.Usage{TotalTokens: 5}
 
 	t.Setenv("HOME", t.TempDir())
 	history := recording.New(t.TempDir(), "test", "test", recording.SessionOptions{})
@@ -1142,7 +1142,7 @@ func TestExecutionInjectsWrapUpBeforeTurnBudgetEnds(t *testing.T) {
 		return "ok", nil
 	}))
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "echo", `{}`, nil),
 		toolCallResponseID("call-2", "echo", `{}`, nil),
 		toolCallResponseID("call-3", "task_done", `{}`, nil),
@@ -1150,7 +1150,7 @@ func TestExecutionInjectsWrapUpBeforeTurnBudgetEnds(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("echo"),
 			toolDef("task_done"),
@@ -1183,7 +1183,7 @@ func TestExecutionWrapsUpAfterPlannedInvestigationTurns(t *testing.T) {
 		return "ok", nil
 	}))
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "echo", `{}`, nil),
 		toolCallResponseID("call-2", "echo", `{}`, nil),
 		toolCallResponseID("call-3", "task_done", `{}`, nil),
@@ -1191,7 +1191,7 @@ func TestExecutionWrapsUpAfterPlannedInvestigationTurns(t *testing.T) {
 
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("echo"),
 			toolDef("task_done"),
@@ -1226,22 +1226,22 @@ func TestExecutionCommitsIncrementalTurnContext(t *testing.T) {
 		return "ok", nil
 	}))
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("call-1", "echo", `{}`, nil),
 		toolCallResponseID("call-2", "task_done", `{}`, nil),
 	}}
 
 	pulls := 0
-	turnContext := turnContextFunc(func(_ context.Context, scope recording.Scope) []agentgo.AgentMessage {
+	turnContext := turnContextFunc(func(_ context.Context, scope recording.Scope) []chat.AgentMessage {
 		pulls++
 		if scope.ID != "unit-1" || pulls > 1 {
 			return nil
 		}
-		return []agentgo.AgentMessage{msg.NewBoard("peer confirmed the call path")}
+		return []chat.AgentMessage{msg.NewBoard("peer confirmed the call path")}
 	})
 	result, err := runExecution(context.Background(), ExecutionSpec{
 		ChatModel: client,
-		Messages:  []agentgo.AgentMessage{msg.Text("user", "review")},
+		Messages:  []chat.AgentMessage{msg.Text("user", "review")},
 		ToolDefs: []llm.ToolDef{
 			toolDef("echo"),
 			toolDef("task_done"),
@@ -1283,9 +1283,9 @@ func (f toolHandlerFunc) HandleTool(ctx context.Context, request ToolRequest) (t
 	return f(ctx, request)
 }
 
-type turnContextFunc func(context.Context, recording.Scope) []agentgo.AgentMessage
+type turnContextFunc func(context.Context, recording.Scope) []chat.AgentMessage
 
-func (f turnContextFunc) PullTurnContext(ctx context.Context, scope recording.Scope) []agentgo.AgentMessage {
+func (f turnContextFunc) PullTurnContext(ctx context.Context, scope recording.Scope) []chat.AgentMessage {
 	return f(ctx, scope)
 }
 
@@ -1304,13 +1304,13 @@ func (p *fileReadProvider) Execute(_ context.Context, args map[string]any) (stri
 
 type scriptedClient struct {
 	mu        sync.Mutex
-	responses []*agentgo.LLMResponse
-	requests  []agentgo.LLMRequest
+	responses []*chat.LLMResponse
+	requests  []chat.LLMRequest
 }
 
-func (c *scriptedClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
-	config := agentgo.ResolveCallConfig(opts)
-	request := agentgo.LLMRequest{Messages: messages,
+func (c *scriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+	config := chat.ResolveCallConfig(opts)
+	request := chat.LLMRequest{Messages: messages,
 		Tools: tools, Config: &config}
 
 	c.mu.Lock()
@@ -1324,10 +1324,10 @@ func (c *scriptedClient) Generate(ctx context.Context, messages []agentgo.Messag
 	return response, nil
 }
 
-func (c *scriptedClient) Requests() []agentgo.LLMRequest {
+func (c *scriptedClient) Requests() []chat.LLMRequest {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return append([]agentgo.LLMRequest(nil), c.requests...)
+	return append([]chat.LLMRequest(nil), c.requests...)
 }
 
 func toolDef(name string) llm.ToolDef {
@@ -1343,19 +1343,19 @@ func toolDef(name string) llm.ToolDef {
 	}
 }
 
-func toolCallResponse(name, arguments string, usage *agentgo.Usage) *agentgo.LLMResponse {
+func toolCallResponse(name, arguments string, usage *chat.Usage) *chat.LLMResponse {
 	return toolCallResponseID("call-1", name, arguments, usage)
 }
 
-func toolCallResponseID(id, name, arguments string, usage *agentgo.Usage) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: id, Name: name, Args: json.RawMessage(arguments)})), StopReason: agentgo.StopReasonToolUse, Usage: usage, Metadata: map[string]any{"model": "served-model"}}}
+func toolCallResponseID(id, name, arguments string, usage *chat.Usage) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{ID: id, Name: name, Args: json.RawMessage(arguments)})), StopReason: chat.StopReasonToolUse, Usage: usage, Metadata: map[string]any{"model": "served-model"}}}
 }
 
-func textResponse(text string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}, StopReason: agentgo.StopReasonStop}}
+func textResponse(text string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(text)}, StopReason: chat.StopReasonStop}}
 }
 
-func requestText(request agentgo.LLMRequest) string {
+func requestText(request chat.LLMRequest) string {
 	var out strings.Builder
 	for _, message := range request.Messages {
 		out.WriteString(message.TextContent())
@@ -1363,7 +1363,7 @@ func requestText(request agentgo.LLMRequest) string {
 	return out.String()
 }
 
-func requestToolNames(request agentgo.LLMRequest) []string {
+func requestToolNames(request chat.LLMRequest) []string {
 	names := make([]string, 0, len(request.Tools))
 	for _, definition := range request.Tools {
 		names = append(names, definition.Name)
@@ -1371,7 +1371,7 @@ func requestToolNames(request agentgo.LLMRequest) []string {
 	return names
 }
 
-func assertStableToolRequests(t *testing.T, requests []agentgo.LLMRequest) {
+func assertStableToolRequests(t *testing.T, requests []chat.LLMRequest) {
 	t.Helper()
 	if len(requests) == 0 {
 		t.Fatal("no model requests")
@@ -1386,13 +1386,13 @@ func assertStableToolRequests(t *testing.T, requests []agentgo.LLMRequest) {
 func TestWrapUpFinalCorrectionRejectsFurtherResults(t *testing.T) {
 	for _, natural := range []bool{false, true} {
 		t.Run(fmt.Sprintf("natural=%v", natural), func(t *testing.T) {
-			client := &scriptedClient{responses: []*agentgo.LLMResponse{
+			client := &scriptedClient{responses: []*chat.LLMResponse{
 				toolCallResponseID("first", "submit_result", `{}`, nil),
 				toolCallResponseID("second", "submit_result", `{}`, nil),
 			}}
 			handled := 0
 			result, err := runExecution(t.Context(), ExecutionSpec{
-				ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review")}, MaxTurns: 2,
+				ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review")}, MaxTurns: 2,
 				ToolDefs:     []llm.ToolDef{toolDef("submit_result"), toolDef("task_done")},
 				WrapUpPrompt: "wrap up", WrapUpAllowedTools: []string{"submit_result"}, NaturalCompletion: natural,
 				ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
@@ -1438,6 +1438,6 @@ func readExecutionRecords(t *testing.T, review *recording.Review, kind string) [
 }
 
 func (c *scriptedClient) SupportsTools() bool { return true }
-func (c *scriptedClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *scriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

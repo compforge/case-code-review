@@ -32,7 +32,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-The historical context compactors in internal/harness/compactor are derived
+The historical context compactors and selected transcript data declarations are derived
 from compforge/agentgo (https://github.com/compforge/agentgo), licensed under
 the Apache License, Version 2.0. CCR adapts these implementations to zone-owned
 retention and oldest-first historical compression.
+
+Copyright 2026 AgentGo contributors
+Upstream attribution includes software developed by the agentcore project
+(https://github.com/voocel/agentcore), distributed under Apache License 2.0.

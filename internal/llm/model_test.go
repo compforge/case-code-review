@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
-func TestAgentGoRoutingOwnsModelIdentityAndTimeout(t *testing.T) {
+func TestRoutingOwnsModelIdentityAndTimeout(t *testing.T) {
 	var attempts atomic.Int32
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		attempts.Add(1)
@@ -37,10 +37,10 @@ func TestAgentGoRoutingOwnsModelIdentityAndTimeout(t *testing.T) {
 		{URL: first.URL, Model: "slow-model", Alias: "primary"},
 		{URL: second.URL, Model: "backup-model", Alias: "backup"},
 	}, RoutingOptions{CallTimeout: time.Second, AttemptTimeout: 20 * time.Millisecond})
-	config := agentgo.ResolveCallConfig([]agentgo.CallOption{agentgo.WithThinking(agentgo.ThinkingMedium), agentgo.WithCallPromptCacheKey("conversation"), agentgo.WithMaxTokens(456)})
-	var facts []agentgo.ModelAttempt
-	ctx := ObserveAttempts(t.Context(), func(_ context.Context, fact agentgo.ModelAttempt, _ error) { facts = append(facts, fact) })
-	response, err := Call(ctx, client, agentgo.LLMRequest{Messages: []agentgo.Message{agentgo.UserMsg("review")}, Config: &config})
+	config := chat.ResolveCallConfig([]chat.CallOption{chat.WithThinking(chat.ThinkingMedium), chat.WithCallPromptCacheKey("conversation"), chat.WithMaxTokens(456)})
+	var facts []chat.ModelAttempt
+	ctx := ObserveAttempts(t.Context(), func(_ context.Context, fact chat.ModelAttempt, _ error) { facts = append(facts, fact) })
+	response, err := Call(ctx, client, chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("review")}, Config: &config})
 	if len(facts) != 2 || facts[0].Endpoint != "primary" || !facts[0].WillFailover || facts[1].Usage == nil || facts[1].Usage.Output != 2 {
 		t.Fatalf("missing routed attempt facts: %+v", facts)
 	}
@@ -49,7 +49,7 @@ func TestAgentGoRoutingOwnsModelIdentityAndTimeout(t *testing.T) {
 	}
 }
 
-func TestAgentGoProviderWireCacheAndTools(t *testing.T) {
+func TestProviderWireCacheAndTools(t *testing.T) {
 	for _, protocol := range []string{"openai", "anthropic"} {
 		t.Run(protocol, func(t *testing.T) {
 			bodies := make(chan map[string]any, 1)
@@ -72,7 +72,7 @@ func TestAgentGoProviderWireCacheAndTools(t *testing.T) {
 				if mode == "named" {
 					choice = map[string]any{"name": "inspect"}
 				}
-				response, err := Call(t.Context(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleSystem, Content: []agentgo.ContentBlock{agentgo.TextBlock("stable one")}}, {Role: agentgo.RoleSystem, Content: []agentgo.ContentBlock{agentgo.TextBlock("stable two")}}, {Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("review")}}}, Tools: []agentgo.ToolSpec{{Name: "inspect", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}}, Config: &agentgo.CallConfig{ToolChoice: choice}})
+				response, err := Call(t.Context(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleSystem, Content: []chat.ContentBlock{chat.TextBlock("stable one")}}, {Role: chat.RoleSystem, Content: []chat.ContentBlock{chat.TextBlock("stable two")}}, {Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("review")}}}, Tools: []chat.ToolSpec{{Name: "inspect", Parameters: map[string]any{"type": "object", "properties": map[string]any{}}}}, Config: &chat.CallConfig{ToolChoice: choice}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -102,7 +102,7 @@ func TestAgentGoProviderWireCacheAndTools(t *testing.T) {
 	}
 }
 
-func TestAgentGoRoutingDoesNotRetryBudgetOrBadRequest(t *testing.T) {
+func TestRoutingDoesNotRetryBudgetOrBadRequest(t *testing.T) {
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -110,13 +110,13 @@ func TestAgentGoRoutingDoesNotRetryBudgetOrBadRequest(t *testing.T) {
 	}))
 	defer server.Close()
 	client := NewRouter([]ResolvedEndpoint{{URL: server.URL, Model: "first"}, {URL: server.URL, Model: "second"}}, RoutingOptions{})
-	_, err := Call(t.Context(), client, agentgo.LLMRequest{Messages: []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("review")}}}, Config: &agentgo.CallConfig{}})
+	_, err := Call(t.Context(), client, chat.LLMRequest{Messages: []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("review")}}}, Config: &chat.CallConfig{}})
 	if err == nil || calls.Load() != 1 {
 		t.Fatalf("bad request retried: calls=%d err=%v", calls.Load(), err)
 	}
 	budget := NewBudgetModel(client, 1, nil)
 	budget.used.Store(1)
-	_, err = Call(t.Context(), budget, agentgo.LLMRequest{Config: &agentgo.CallConfig{}})
+	_, err = Call(t.Context(), budget, chat.LLMRequest{Config: &chat.CallConfig{}})
 	if !errors.Is(err, ErrTokenBudget) || calls.Load() != 1 {
 		t.Fatalf("budget admission retried: %v", err)
 	}

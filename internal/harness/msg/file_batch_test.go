@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
@@ -46,7 +46,7 @@ func TestDedupFilesHandlesBatchMembers(t *testing.T) {
 		Tool: FileReadToolName, ToolCallID: "batch-1", Content: content,
 	}).(*FileBatch)
 
-	projected, got := DedupFiles([]agentgo.AgentMessage{older, batch})
+	projected, got := DedupFiles([]chat.AgentMessage{older, batch})
 	if got != 1 || older.Stubbed() || !projected[0].(*File).Stubbed() {
 		t.Fatalf("dedup batch members = %d, original stubbed=%t", got, older.Stubbed())
 	}

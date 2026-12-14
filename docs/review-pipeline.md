@@ -442,7 +442,7 @@ ChangeSet 合成一个巨型 Unit，否则只是把重复探索换成超大 prom
 
 找不到相关 Lane 时创建新 Lane。相同 Lane 串行判断 Hypothesis，并保留：
 
-- 一个 LoopSession 中的 AgentGo 对话状态和原生 Session；
+- 一个 LoopSession 中的 CCR 对话状态和原生 Session；
 - 已签发的 evidence receipt；
 - 前面 Hypothesis 的 Assessment。
 

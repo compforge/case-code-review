@@ -3,12 +3,12 @@ package llm
 import (
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // CountMessagesTokens returns the rough token count of messages by summing
 // their text content.
-func CountMessagesTokens(messages []agentgo.Message) int {
+func CountMessagesTokens(messages []chat.Message) int {
 	var total int
 	for _, message := range messages {
 		total += CountTokens(message.TextContent())

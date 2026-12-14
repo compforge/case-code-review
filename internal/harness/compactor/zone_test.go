@@ -7,36 +7,36 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 )
 
 func file(name string) *msg.File {
 	return msg.NewFile(name, 1, 100, 100, strings.Repeat("1|meaningful source evidence\n", 100))
 }
 
-func round(ids ...string) []agentgo.AgentMessage {
-	call := agentgo.Message{Role: agentgo.RoleAssistant}
-	var results []agentgo.AgentMessage
+func round(ids ...string) []chat.AgentMessage {
+	call := chat.Message{Role: chat.RoleAssistant}
+	var results []chat.AgentMessage
 	for _, id := range ids {
-		call.Content = append(call.Content, agentgo.ToolCallBlock(agentgo.ToolCall{ID: id, Name: "read_files", Args: []byte(`{"file_path":"example.go"}`)}))
-		result := agentgo.ToolResultMsg(id, []byte(strings.Repeat("new evidence ", 300)), false)
+		call.Content = append(call.Content, chat.ToolCallBlock(chat.ToolCall{ID: id, Name: "read_files", Args: []byte(`{"file_path":"example.go"}`)}))
+		result := chat.ToolResultMsg(id, []byte(strings.Repeat("new evidence ", 300)), false)
 		results = append(results, result)
 	}
-	return append([]agentgo.AgentMessage{call}, results...)
+	return append([]chat.AgentMessage{call}, results...)
 }
 
 func TestPartitionProtectsWholeRoundsAndKeepsAnchorsInPlace(t *testing.T) {
 	first, latest := round("old"), round("new-a", "new-b")
 	anchor := msg.FixedText("user", "next hypothesis")
-	input := []agentgo.AgentMessage{agentgo.SystemMsg("instructions"), file("preload.go")}
+	input := []chat.AgentMessage{chat.SystemMsg("instructions"), file("preload.go")}
 	input = append(input, first...)
 	input = append(input, anchor, file("next.go"))
 	input = append(input, latest...)
-	input = append(input, agentgo.UserMsg("finish now"))
+	input = append(input, chat.UserMsg("finish now"))
 	parts := partition(input, 1)
-	if !reflect.DeepEqual(agentgo.ToMessages(flatten(parts)), agentgo.ToMessages(input)) {
+	if !reflect.DeepEqual(chat.ToMessages(flatten(parts)), chat.ToMessages(input)) {
 		t.Fatal("partition reordered messages")
 	}
 	if got := parts[len(parts)-1]; got.zone != active || len(got.messages) != len(latest)+1 {
@@ -45,7 +45,7 @@ func TestPartitionProtectsWholeRoundsAndKeepsAnchorsInPlace(t *testing.T) {
 	if len(parts) != 5 || parts[2].zone != fixed {
 		t.Fatalf("fixed anchor lost: %+v", parts)
 	}
-	if start := activeStart(input, agentcontext.EstimateTotal(input)); start != 2 {
+	if start := activeStart(input, memory.EstimateTotal(input)); start != 2 {
 		t.Fatalf("expanded active starts at %d", start)
 	}
 	if start := activeStart(input[:2], 1000); start != 2 {
@@ -54,25 +54,25 @@ func TestPartitionProtectsWholeRoundsAndKeepsAnchorsInPlace(t *testing.T) {
 }
 
 type summaryModel struct {
-	stopReason agentgo.StopReason
+	stopReason chat.StopReason
 	calls      int
 	fail       bool
 }
 
-func (m *summaryModel) Generate(_ context.Context, messages []agentgo.Message, _ []agentgo.ToolSpec, _ ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (m *summaryModel) Generate(_ context.Context, messages []chat.Message, _ []chat.ToolSpec, _ ...chat.CallOption) (*chat.LLMResponse, error) {
 	m.calls++
 	if m.fail {
 		return nil, errors.New("summary failed")
 	}
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, StopReason: m.stopReason, Content: []agentgo.ContentBlock{agentgo.TextBlock("<summary>Confirmed evidence: older source checked.</summary>")}}}, nil
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, StopReason: m.stopReason, Content: []chat.ContentBlock{chat.TextBlock("<summary>Confirmed evidence: older source checked.</summary>")}}}, nil
 }
-func (m *summaryModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
+func (m *summaryModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
 	response, err := m.Generate(ctx, messages, tools, opts...)
 	if err != nil {
 		return nil, err
 	}
-	ch := make(chan agentgo.StreamEvent, 1)
-	ch <- agentgo.StreamEvent{Type: agentgo.StreamEventDone, Message: response.Message}
+	ch := make(chan chat.StreamEvent, 1)
+	ch <- chat.StreamEvent{Type: chat.StreamEventDone, Message: response.Message}
 	close(ch)
 	return ch, nil
 }
@@ -82,18 +82,18 @@ func TestZoneCompactorPreservesTaskAndRecentParallelRound(t *testing.T) {
 	task := msg.FixedText("user", "review this change")
 	old := round("old-a", "old-b")
 	recent := round("new-a", "new-b")
-	input := append([]agentgo.AgentMessage{task}, old...)
+	input := append([]chat.AgentMessage{task}, old...)
 	input = append(input, recent...)
 	model := &summaryModel{}
-	policy := ZoneCompactor{KeepRecentTokens: 1, Summary: agentcontext.NewSummaryCompactor(agentcontext.FullSummaryConfig{Model: model, KeepRecentTokens: 1})}
+	policy := ZoneCompactor{KeepRecentTokens: 1, Summary: memory.NewSummaryCompactor(memory.FullSummaryConfig{Model: model})}
 	prefixBuilt := false
-	change, err := policy.Compact(t.Context(), agentgo.CompactInput{Messages: input, BuildRequest: func(_ context.Context, prefix []agentgo.AgentMessage) (agentgo.LLMRequest, error) {
+	change, err := policy.Compact(t.Context(), chat.CompactInput{Messages: input, BuildRequest: func(_ context.Context, prefix []chat.AgentMessage) (chat.LLMRequest, error) {
 		prefixBuilt = true
 		if !reflect.DeepEqual(prefix, input[:1+len(old)]) {
 			t.Fatal("checkpoint request omitted task or included the protected tail")
 		}
-		return agentgo.LLMRequest{Messages: agentgo.ToMessages(prefix)}, nil
-	}}, agentgo.CompactReasonThreshold)
+		return chat.LLMRequest{Messages: chat.ToMessages(prefix)}, nil
+	}}, chat.CompactReasonThreshold)
 	if !prefixBuilt {
 		t.Fatal("checkpoint bypassed the conversation request builder")
 	}
@@ -104,14 +104,14 @@ func TestZoneCompactorPreservesTaskAndRecentParallelRound(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(view[0], task) || !reflect.DeepEqual(view[2:], recent) {
 		t.Fatal("changed protected history", err)
 	}
-	if !reflect.DeepEqual(view[1].(agentcontext.ContextSummary).RawMessages, old) {
+	if !reflect.DeepEqual(view[1].(memory.ContextSummary).RawMessages, old) {
 		t.Fatal("lost raw tool evidence")
 	}
 }
 
 func TestZoneCompactorRejectsOrphanedToolResults(t *testing.T) {
 	c := ZoneCompactor{}
-	_, err := c.Compact(t.Context(), agentgo.CompactInput{Messages: []agentgo.AgentMessage{agentgo.ToolResultMsg("missing", []byte("evidence"), false)}}, agentgo.CompactReasonManual)
+	_, err := c.Compact(t.Context(), chat.CompactInput{Messages: []chat.AgentMessage{chat.ToolResultMsg("missing", []byte("evidence"), false)}}, chat.CompactReasonManual)
 	if err == nil {
 		t.Fatal("accepted orphan tool result")
 	}
@@ -120,7 +120,7 @@ func TestZoneCompactorRejectsOrphanedToolResults(t *testing.T) {
 func TestPartitionMovesSupersededTaskIntoHistory(t *testing.T) {
 	old := msg.FixedText("user", "completed hypothesis")
 	current := msg.FixedText("user", "current hypothesis")
-	input := []agentgo.AgentMessage{agentgo.SystemMsg("rules"), old, file("old.go"), current, file("current.go")}
+	input := []chat.AgentMessage{chat.SystemMsg("rules"), old, file("old.go"), current, file("current.go")}
 	input = append(input, round("fresh")...)
 	parts := partition(input, 1)
 	if parts[1].zone != history || !reflect.DeepEqual(parts[1].messages[0], old) {
@@ -134,7 +134,7 @@ func TestPartitionMovesSupersededTaskIntoHistory(t *testing.T) {
 func TestPrimaryDiffProtectionFollowsTaskLifetime(t *testing.T) {
 	oldDiff := msg.NewDiff([]string{"old.go"}, "old changes").ConfigureReviewSource(nil)
 	newDiff := msg.NewDiff([]string{"new.go"}, "new changes").ConfigureReviewSource(nil)
-	input := []agentgo.AgentMessage{msg.FixedText("user", "old task"), oldDiff, msg.FixedText("user", "new task"), newDiff, file("context.go")}
+	input := []chat.AgentMessage{msg.FixedText("user", "old task"), oldDiff, msg.FixedText("user", "new task"), newDiff, file("context.go")}
 	parts := partition(input, 1)
 	for _, part := range parts {
 		for _, m := range part.messages {

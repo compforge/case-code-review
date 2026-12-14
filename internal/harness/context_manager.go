@@ -9,28 +9,28 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
 
 // contextManager keeps CCR's typed messages alive until the provider boundary.
-// Projection deduplicates request evidence. AgentGo uses the same retention
+// Projection deduplicates request evidence. CCR uses the same retention
 // policy for speculative summaries and synchronous recovery.
 type contextManager struct {
 	window       int
 	compactAt    int
 	dedupEnabled bool
-	engine       *agentcontext.ContextEngine
+	engine       *memory.ContextEngine
 
 	mu             sync.Mutex
-	usage          *agentgo.ContextUsage
-	snapshot       *agentgo.ContextSnapshot
+	usage          *chat.ContextUsage
+	snapshot       *chat.ContextSnapshot
 	visibleFiles   []visibleFile
 	pendingFiles   []visibleFile
-	pendingRequest agentgo.Execution
+	pendingRequest chat.Execution
 }
 
 type fileSource string
@@ -49,7 +49,7 @@ type visibleFile struct {
 	snapshot          msg.FileSnapshot
 }
 
-func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextManager {
+func newContextManager(spec ExecutionSpec, model chat.ChatModel) *contextManager {
 	window := spec.ContextWindow
 	manager := &contextManager{
 		window:       window,
@@ -58,7 +58,7 @@ func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextMana
 	if window > 0 && model != nil {
 		reserve := max(window/5, 1)
 		manager.compactAt = max(1, window-reserve)
-		manager.engine = agentcontext.NewEngine(agentcontext.EngineConfig{
+		manager.engine = memory.NewEngine(memory.EngineConfig{
 			ContextWindow: window,
 			ReserveTokens: reserve,
 			Compactor:     newContextCompactor(spec, model, window, reserve),
@@ -68,8 +68,8 @@ func newContextManager(spec ExecutionSpec, model agentgo.ChatModel) *contextMana
 }
 
 // Project derives a read-only request view. Coverage is recorded only by the conversation model call.
-func (m *contextManager) Project(ctx context.Context, input agentgo.ProjectInput) ([]agentgo.AgentMessage, error) {
-	var artifacts []agentgo.Artifact
+func (m *contextManager) Project(ctx context.Context, input chat.ProjectInput) ([]chat.AgentMessage, error) {
+	var artifacts []chat.Artifact
 	if input.Artifacts != nil {
 		artifacts = input.Artifacts.ListArtifacts()
 	} else {
@@ -77,16 +77,16 @@ func (m *contextManager) Project(ctx context.Context, input agentgo.ProjectInput
 	}
 	view := ProjectContext(input.Messages, artifacts, m.dedupEnabled)
 	var files []visibleFile
-	execution, _ := agentgo.ExecutionFromContext(ctx)
+	execution, _ := chat.ExecutionFromContext(ctx)
 	if n := len(view); n > 0 {
 		if inventory, ok := view[n-1].(visibleFileInventory); ok {
 			files = inventory.files
-			if execution.Kind == agentgo.ExecutionKindCompact {
+			if execution.Kind == chat.ExecutionKindCompact {
 				return view[:n-1], nil
 			}
 		}
 	}
-	if execution.Kind == agentgo.ExecutionKindModel && execution.ParentID == "" {
+	if execution.Kind == chat.ExecutionKindModel && execution.ParentID == "" {
 		m.mu.Lock()
 		m.pendingFiles, m.pendingRequest = files, execution
 		m.mu.Unlock()
@@ -94,25 +94,22 @@ func (m *contextManager) Project(ctx context.Context, input agentgo.ProjectInput
 	return view, nil
 }
 
-func (m *contextManager) Compact(ctx context.Context, input agentgo.CompactInput, reason agentgo.CompactReason) (agentgo.ContextCommitResult, error) {
+func (m *contextManager) Compact(ctx context.Context, input chat.CompactInput, reason chat.CompactReason) (chat.ContextCommitResult, error) {
 	if m.engine != nil {
 		return m.engine.Compact(ctx, input, reason)
 	}
-	return agentgo.ContextCommitResult{Messages: input.Messages, Usage: m.estimateUsage(input.Messages)}, nil
+	return chat.ContextCommitResult{Messages: input.Messages, Usage: m.estimateUsage(input.Messages)}, nil
 }
 
-func (m *contextManager) Sync(messages []agentgo.AgentMessage) {
+func (m *contextManager) Sync(messages []chat.AgentMessage) {
 	usage := m.estimateUsage(messages)
 	m.mu.Lock()
 	m.usage = usage
-	m.snapshot = &agentgo.ContextSnapshot{Scope: "baseline", Usage: usage, BaselineUsage: usage, TranscriptMessages: len(messages), ActiveMessages: len(messages)}
+	m.snapshot = &chat.ContextSnapshot{Scope: "baseline", Usage: usage, BaselineUsage: usage, TranscriptMessages: len(messages), ActiveMessages: len(messages)}
 	m.mu.Unlock()
-	if m.engine != nil {
-		m.engine.Sync(messages)
-	}
 }
 
-func (m *contextManager) Usage() *agentgo.ContextUsage {
+func (m *contextManager) Usage() *chat.ContextUsage {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.usage == nil {
@@ -122,7 +119,7 @@ func (m *contextManager) Usage() *agentgo.ContextUsage {
 	return &cp
 }
 
-func (m *contextManager) Snapshot() *agentgo.ContextSnapshot {
+func (m *contextManager) Snapshot() *chat.ContextSnapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.snapshot == nil {
@@ -140,16 +137,14 @@ func (m *contextManager) Snapshot() *agentgo.ContextSnapshot {
 	return &cp
 }
 
-func (m *contextManager) EstimateContext(messages []agentgo.AgentMessage) (int, int, int) {
-	estimate := agentcontext.EstimateContextTokens(messages)
+func (m *contextManager) EstimateContext(messages []chat.AgentMessage) (int, int, int) {
+	estimate := memory.EstimateContextTokens(messages)
 	return estimate.Tokens, estimate.UsageTokens, estimate.TrailingTokens
 }
 
-func (m *contextManager) ContextWindow() int { return m.window }
-
 // ProjectContext is the request projection shared by execution and no-model preview.
 // Artifact values are inputs, not a second manager. Visibility is rebuilt on every call.
-func ProjectContext(messages []agentgo.AgentMessage, artifacts []agentgo.Artifact, dedup bool) []agentgo.AgentMessage {
+func ProjectContext(messages []chat.AgentMessage, artifacts []chat.Artifact, dedup bool) []chat.AgentMessage {
 	view, _ := normalizeContextMessages(messages)
 	view = msg.LimitToolMessages(view)
 	view = msg.ProjectMaterials(view, artifacts)
@@ -157,15 +152,15 @@ func ProjectContext(messages []agentgo.AgentMessage, artifacts []agentgo.Artifac
 		view = msg.ProjectSource(view, artifacts)
 	}
 	if !reflect.DeepEqual(messages, view) {
-		view = agentcontext.InvalidateUsage(view)
+		view = memory.InvalidateUsage(view)
 	}
 	return appendVisibleFileInventory(view)
 }
 
-func (m *contextManager) estimateUsage(messages []agentgo.AgentMessage) *agentgo.ContextUsage {
-	estimate := agentcontext.EstimateContextTokens(messages)
+func (m *contextManager) estimateUsage(messages []chat.AgentMessage) *chat.ContextUsage {
+	estimate := memory.EstimateContextTokens(messages)
 	tokens := estimate.Tokens
-	usage := &agentgo.ContextUsage{
+	usage := &chat.ContextUsage{
 		Tokens:         tokens,
 		ContextWindow:  m.window,
 		UsageTokens:    estimate.UsageTokens,
@@ -179,7 +174,7 @@ func (m *contextManager) estimateUsage(messages []agentgo.AgentMessage) *agentgo
 
 // observeRequest records only evidence in a conversation model call. Budget
 // projections and checkpoint requests may be computed without reaching that model.
-func (m *contextManager) observeRequest(request agentgo.Execution) {
+func (m *contextManager) observeRequest(request chat.Execution) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.visibleFiles = nil
@@ -256,7 +251,7 @@ func coveredReadMessage(filePath string, start, end int, source string) string {
 	)
 }
 
-func visibleFilesIn(messages []agentgo.AgentMessage) []visibleFile {
+func visibleFilesIn(messages []chat.AgentMessage) []visibleFile {
 	var out []visibleFile
 	for _, message := range messages {
 		switch value := message.(type) {
@@ -298,7 +293,7 @@ func visibleFilesIn(messages []agentgo.AgentMessage) []visibleFile {
 					label: "search symbol context", snapshot: msg.SnapshotCurrent,
 				})
 			}
-		case agentgo.Message:
+		case chat.Message:
 			parts, batch := tool.DecodeFileReadResults(value.TextContent())
 			if !batch {
 				parts = []string{value.TextContent()}
@@ -313,7 +308,7 @@ func visibleFilesIn(messages []agentgo.AgentMessage) []visibleFile {
 				if toolName := metadataString(value.Metadata, "tool_name"); toolName == msg.FileReadBaseToolName {
 					source = fileFromBaseline
 					snapshot = msg.SnapshotBaseline
-				} else if value.Role == agentgo.RoleTool || toolName == msg.FileReadToolName {
+				} else if value.Role == chat.RoleTool || toolName == msg.FileReadToolName {
 					source = fileFromTool
 				}
 				out = append(out, visibleFile{
@@ -326,14 +321,14 @@ func visibleFilesIn(messages []agentgo.AgentMessage) []visibleFile {
 	return out
 }
 
-func normalizeContextMessages(messages []agentgo.AgentMessage) ([]agentgo.AgentMessage, bool) {
+func normalizeContextMessages(messages []chat.AgentMessage) ([]chat.AgentMessage, bool) {
 	invocations := toolInvocations(messages)
-	out := make([]agentgo.AgentMessage, 0, len(messages))
+	out := make([]chat.AgentMessage, 0, len(messages))
 	changed := false
 	for _, message := range messages {
 		switch value := message.(type) {
-		case agentgo.Message:
-			if value.Role == agentgo.RoleTool {
+		case chat.Message:
+			if value.Role == chat.RoleTool {
 				toolCallID := metadataString(value.Metadata, "tool_call_id")
 				invocation := invocations[toolCallID]
 				if invocation.name == "" {
@@ -359,12 +354,12 @@ func normalizeContextMessages(messages []agentgo.AgentMessage) ([]agentgo.AgentM
 }
 
 type visibleFileInventory struct {
-	agentgo.Message
+	chat.Message
 	files []visibleFile
 }
 
-func appendVisibleFileInventory(messages []agentgo.AgentMessage) []agentgo.AgentMessage {
-	clean := make([]agentgo.AgentMessage, 0, len(messages))
+func appendVisibleFileInventory(messages []chat.AgentMessage) []chat.AgentMessage {
+	clean := make([]chat.AgentMessage, 0, len(messages))
 	for _, message := range messages {
 		if _, derived := message.(visibleFileInventory); !derived {
 			clean = append(clean, message)
@@ -386,7 +381,7 @@ func appendVisibleFileInventory(messages []agentgo.AgentMessage) []agentgo.Agent
 		}
 		b.WriteByte('\n')
 	}
-	return append(messages, visibleFileInventory{files: files, Message: agentgo.UserMsg(strings.TrimRight(b.String(), "\n"))})
+	return append(messages, visibleFileInventory{files: files, Message: chat.UserMsg(strings.TrimRight(b.String(), "\n"))})
 }
 
 type toolInvocation struct {
@@ -394,7 +389,7 @@ type toolInvocation struct {
 	args map[string]any
 }
 
-func toolInvocations(messages []agentgo.AgentMessage) map[string]toolInvocation {
+func toolInvocations(messages []chat.AgentMessage) map[string]toolInvocation {
 	out := make(map[string]toolInvocation)
 	for _, message := range messages {
 		lowered, include := message.ToMessage()

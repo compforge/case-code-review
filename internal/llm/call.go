@@ -3,35 +3,35 @@ package llm
 import (
 	"context"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // Call dispatches the exact native request captured by the caller's recorder.
-func Call(ctx context.Context, model agentgo.ChatModel, request agentgo.LLMRequest) (*agentgo.LLMResponse, error) {
-	executor := agentgo.NewModelExecutor(agentgo.ModelExecutorConfig{Middlewares: []agentgo.ModelMiddleware{ModelRequestMiddleware}})
-	result, err := executor.Call(ctx, model, agentgo.ModelExecution{
-		Execution: agentgo.Execution{ID: "model-1", Kind: agentgo.ExecutionKindModel, Attempt: 1}, Request: request,
+func Call(ctx context.Context, model chat.ChatModel, request chat.LLMRequest) (*chat.LLMResponse, error) {
+	executor := chat.NewModelExecutor(chat.ModelExecutorConfig{Middlewares: []chat.ModelMiddleware{ModelRequestMiddleware}})
+	result, err := executor.Call(ctx, model, chat.ModelExecution{
+		Execution: chat.Execution{ID: "model-1", Kind: chat.ExecutionKindModel, Attempt: 1}, Request: request,
 	})
 	if err != nil && result.Message.Role == "" && len(result.Message.Content) == 0 && result.Message.Usage == nil {
 		return nil, err
 	}
-	return &agentgo.LLMResponse{Message: result.Message}, err
+	return &chat.LLMResponse{Message: result.Message}, err
 }
 
 // CompletionStream adapts an aggregate-only model or test fixture to ChatModel.
 // A failed completion may still carry partial content and reported usage.
-func CompletionStream(ctx context.Context, generate func() (*agentgo.LLMResponse, error)) (<-chan agentgo.StreamEvent, error) {
-	events := make(chan agentgo.StreamEvent, 1)
+func CompletionStream(ctx context.Context, generate func() (*chat.LLMResponse, error)) (<-chan chat.StreamEvent, error) {
+	events := make(chan chat.StreamEvent, 1)
 	go func() {
 		defer close(events)
 		response, err := generate()
-		event := agentgo.StreamEvent{Type: agentgo.StreamEventDone}
+		event := chat.StreamEvent{Type: chat.StreamEventDone}
 		if response != nil {
 			event.Message = response.Message
 			event.StopReason = response.Message.StopReason
 		}
 		if err != nil {
-			event.Type = agentgo.StreamEventError
+			event.Type = chat.StreamEventError
 			event.Err = err
 		}
 		// The single buffered terminal event must survive cancellation so the
@@ -42,25 +42,26 @@ func CompletionStream(ctx context.Context, generate func() (*agentgo.LLMResponse
 }
 
 type attemptObserverKey struct{}
-type attemptObserver func(context.Context, agentgo.ModelAttempt, error)
+type attemptObserver func(context.Context, chat.ModelAttempt, error)
 
-// ObserveAttempts adds a call-local consumer. Router selection remains in AgentGo.
-func ObserveAttempts(ctx context.Context, observe func(context.Context, agentgo.ModelAttempt, error)) context.Context {
+// ObserveAttempts adds a call-local consumer. The router reports each attempted endpoint once.
+func ObserveAttempts(ctx context.Context, observe func(context.Context, chat.ModelAttempt, error)) context.Context {
 	previous, _ := ctx.Value(attemptObserverKey{}).(attemptObserver)
-	return context.WithValue(ctx, attemptObserverKey{}, attemptObserver(func(ctx context.Context, fact agentgo.ModelAttempt, err error) {
+	return context.WithValue(ctx, attemptObserverKey{}, attemptObserver(func(ctx context.Context, fact chat.ModelAttempt, err error) {
 		if previous != nil {
 			previous(ctx, fact, err)
 		}
 		observe(ctx, fact, err)
 	}))
 }
-func reportAttempt(ctx context.Context, fact agentgo.ModelAttempt, err error) {
+func reportAttempt(ctx context.Context, fact chat.ModelAttempt, err error) {
+	chat.ReportAttempt(ctx, fact, err)
 	if observe, ok := ctx.Value(attemptObserverKey{}).(attemptObserver); ok {
 		observe(ctx, fact, err)
 	}
 }
 
-func ResponseModel(response *agentgo.LLMResponse) string {
+func ResponseModel(response *chat.LLMResponse) string {
 	if response == nil {
 		return ""
 	}
@@ -70,7 +71,7 @@ func ResponseModel(response *agentgo.LLMResponse) string {
 	name, _ := response.Message.Metadata["model"].(string)
 	return name
 }
-func ResponseAlias(response *agentgo.LLMResponse) string {
+func ResponseAlias(response *chat.LLMResponse) string {
 	if response == nil {
 		return ""
 	}

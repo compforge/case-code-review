@@ -10,15 +10,15 @@ import (
 	"strings"
 	"time"
 
-	agentview "github.com/compforge/agent-ledger/go/agentgo/observation"
 	"github.com/compforge/agent-ledger/go/common"
 	"github.com/compforge/agent-ledger/go/observation"
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
-	agentsession "github.com/compforge/agentgo/session"
+
 	"github.com/qiankunli/case-code-review/internal/console"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
 )
 
 type nativeSession struct {
@@ -201,8 +201,9 @@ func readNativeSession(path, id string, options ...codec.Option) (nativeSession,
 		return *selected, observation.SessionView{Issues: []string{"Referenced Session file is unavailable."}}, source, nil
 	}
 	defer file.Close()
-	view, err := agentview.ReadSessionView(file, messageCodec)
+	view, err := agentsession.ReadSessionView(file, messageCodec)
 	if err != nil {
+		view.Issues = append(view.Issues, "Session evidence is incomplete or invalid.")
 		fmt.Fprintf(console.Err(), "[viewer] read Session review=%s session=%s: %v\n", filepath.Base(path), id, err)
 	}
 	if view.Session.ID != "" && view.Session.ID != id {
@@ -252,7 +253,7 @@ func summarizeSession(entry nativeSession, view observation.SessionView, source 
 		base := *node.Base()
 		item := sessionItem{Node: base, Kind: kind}
 		item.Attributes = nil
-		var execution agentgo.Execution
+		var execution chat.Execution
 		raw, _ := json.Marshal(base.Attributes["execution"])
 		_ = json.Unmarshal(raw, &execution)
 		item.Ref = agentsession.Ref{SessionID: entry.ID, RunID: base.RunID, ExecutionID: execution.ID, Attempt: execution.Attempt}
@@ -305,7 +306,7 @@ func summarizeSession(entry nativeSession, view observation.SessionView, source 
 			if !strings.Contains(n.Operation, "context_compact") && !strings.Contains(n.Operation, "run_") && !strings.Contains(n.Operation, "agent_start") && !strings.Contains(n.Operation, "agent_end") {
 				continue
 			}
-			item.Name = strings.TrimPrefix(n.Operation, "agentgo.")
+			item.Name = strings.TrimPrefix(n.Operation, "pig.")
 			if strings.Contains(n.Operation, "context_compact") {
 				raw, _ := json.Marshal(n.Data)
 				var event agentsession.EventData

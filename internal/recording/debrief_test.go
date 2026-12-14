@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestGetOrCreateScopeMergesLanePaths(t *testing.T) {
@@ -37,10 +37,10 @@ func TestWriteDebrief(t *testing.T) {
 	ss := sh.GetOrCreateScope(sc)
 	mk := func(taskType TaskType, toolName string) {
 		rec := ss.AppendTaskRecord(taskType, nil)
-		response := &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{}, StopReason: agentgo.StopReasonStop, Usage: &agentgo.Usage{Input: 100, Output: 10, CacheRead: 40, CacheWrite: 20}}}
+		response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 100, Output: 10, CacheRead: 40, CacheWrite: 20}}}
 
 		if toolName != "" {
-			response.Message.Content = append(response.Message.Content, agentgo.ToolCallBlock(agentgo.ToolCall{Name: toolName}))
+			response.Message.Content = append(response.Message.Content, chat.ToolCallBlock(chat.ToolCall{Name: toolName}))
 		}
 		rec.SetResponse(response, 2*time.Second)
 	}
@@ -205,7 +205,7 @@ func TestScopeLifecycle(t *testing.T) {
 	// The last async task out finalizes: relocation-style record added by the
 	// worker is INSIDE the rollup.
 	rec := ss.AppendTaskRecord(ReLocationTask, nil)
-	rec.SetResponse(&agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{}, StopReason: agentgo.StopReasonStop, Usage: &agentgo.Usage{Input: 7}}}, time.Second)
+	rec.SetResponse(&chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{}, StopReason: chat.StopReasonStop, Usage: &chat.Usage{Input: 7}}}, time.Second)
 	ss.EndAsync()
 
 	sh.Finalize()

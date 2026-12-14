@@ -28,6 +28,8 @@ internal/
   language/          将 CodeGraph 图适配为评审需要的源码身份、范围和关系
   unit/              适配 RepoKit Unit，汇集 Clue、证据快照与阶段结果
   harness/           通过 PiG 运行单次 Execution，管理消息、工具、预算与事件
+  transcript/        评审消息、模型调用与上下文投影
+  session/           CCR v2 执行日志与 PiG SessionView 投影
   recording/         保存 Review 业务产物、Operation 和原生 Session 的关联
   viewer/            从录制事实投影 Review、Job 和 Session
   llm/               模型连接配置、token 预算与估算
@@ -45,7 +47,7 @@ eval/                固定样本的效果评测与原始 Session 的轨迹分�
 - **覆盖与完成。** 组装遇到容量边界时保留目标并报告。每个 Unit 的时间预算覆盖发现、复核排队与裁决。
   退出时汇合仍运行的阶段，保留已完成结果，最终排序独立于完成顺序。未完成的 Unit 和未复核的 Hypothesis
   在输出与录制中标明 partial / incomplete。判定 clean 需要完成证据。
-- **记录与观测。** 业务结果和 Operation 归 Review 日志，实际模型输入、回复和工具调用归 AgentGo Session。
+- **记录与观测。** 业务结果和 Operation 归 Review 日志，实际模型输入、回复和工具调用归 CCR v2 Session。
   Viewer、export、stats 和 eval 消费同一批事实。一个 Unit 对应一个 JobView，共享 Lane 中的调用按明确的业务关联归属。
 
 ## 开发与验证

@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // DiffArtifact preserves change semantics and exact source observations.
-// This immutable payload is CCR policy, not a restriction on AgentGo artifacts.
+// This immutable payload is CCR policy, independent of tool execution.
 type DiffArtifact struct {
 	Paths   []string         `codec:"paths"`
 	Text    string           `codec:"text"`
@@ -30,16 +30,16 @@ func (d *Diff) ConfigureReviewSource(sources []SourceArtifact) *Diff {
 	return d
 }
 func (d Diff) RequiredMaterial() bool { return d.required }
-func (d Diff) MaterialArtifact() agentgo.Artifact {
+func (d Diff) MaterialArtifact() chat.Artifact {
 	return DiffArtifact{Paths: d.Paths, Text: d.Content, Sources: d.sources}
 }
 func (d Diff) MaterialReference() string                    { return d.Label }
 func (d Diff) MaterialVisible() bool                        { return false } // Change syntax remains explicit.
 func (d Diff) WithMaterialReference(string) MaterialMessage { return d }
-func (d Diff) ContextItems() []agentgo.ContextItem {
+func (d Diff) ContextItems() []chat.ContextItem {
 	representation := "full"
 	if d.representation != diffFull {
 		representation = "reference"
 	}
-	return []agentgo.ContextItem{{ContextKey: agentgo.ContextKey{Kind: "diff", Identity: d.MaterialArtifact().ID()}, Representation: representation, Ref: d.Label}}
+	return []chat.ContextItem{{ContextKey: chat.ContextKey{Kind: "diff", Identity: d.MaterialArtifact().ID()}, Representation: representation, Ref: d.Label}}
 }

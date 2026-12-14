@@ -1,7 +1,7 @@
 package msg
 
 import (
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 )
@@ -52,12 +52,12 @@ func (b *FileBatch) FromLLM(result LLMToolResult) bool {
 	return true
 }
 
-func (b *FileBatch) renderCurrent() agentgo.Message {
+func (b *FileBatch) renderCurrent() chat.Message {
 	return b.render(b.representation)
 }
 
-func (b *FileBatch) GetRole() agentgo.Role { return domainRole(b.renderCurrent()) }
-func (b *FileBatch) Raw() agentgo.AgentMessage {
+func (b *FileBatch) GetRole() chat.Role { return domainRole(b.renderCurrent()) }
+func (b *FileBatch) Raw() chat.AgentMessage {
 	raw := b.clone()
 	raw.representation = fileBatchSource
 	for i := range raw.items {
@@ -71,11 +71,11 @@ func (b *FileBatch) Raw() agentgo.AgentMessage {
 func (b *FileBatch) TextContent() string     { return domainText(b.renderCurrent()) }
 func (b *FileBatch) ThinkingContent() string { return "" }
 func (b *FileBatch) HasToolCalls() bool      { return domainHasToolCalls(b.renderCurrent()) }
-func (b *FileBatch) ToMessage() (agentgo.Message, bool) {
+func (b *FileBatch) ToMessage() (chat.Message, bool) {
 	return domainToMessage(b.renderCurrent(), b.ToolName(), b.GetTimestamp())
 }
 
-func (b *FileBatch) render(representation fileBatchRepresentation) agentgo.Message {
+func (b *FileBatch) render(representation fileBatchRepresentation) chat.Message {
 	parts := make([]string, len(b.items))
 	for i, item := range b.items {
 		if item.file != nil {
@@ -89,21 +89,21 @@ func (b *FileBatch) render(representation fileBatchRepresentation) agentgo.Messa
 			parts[i] = item.raw
 		}
 	}
-	return agentgo.Message{Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock(tool.EncodeFileReadResults(parts))}, Metadata: map[string]any{"tool_call_id": b.toolCallID}}
+	return chat.Message{Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock(tool.EncodeFileReadResults(parts))}, Metadata: map[string]any{"tool_call_id": b.toolCallID}}
 }
 
 func (b *FileBatch) ToolName() string { return b.tool }
 
 func (b *FileBatch) Priority() int { return 0 }
 
-func (b *FileBatch) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (b *FileBatch) Compact(expect float64) (chat.AgentMessage, float64) {
 	next := b.clone()
 	next.representation, expect = compactRepresentation(expect, b.representation, fileBatchReference, next.render)
 	return next, expect
 }
 
-func (b *FileBatch) ContextItems() []agentgo.ContextItem {
-	var out []agentgo.ContextItem
+func (b *FileBatch) ContextItems() []chat.ContextItem {
+	var out []chat.ContextItem
 	for _, file := range b.Files() {
 		view := *file
 		if requested := fileRepresentation(b.representation); requested > view.representation {

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/rules"
 	"github.com/qiankunli/case-code-review/internal/config/template"
@@ -48,7 +48,7 @@ type Args struct {
 	Template              template.ScanTemplate
 	SystemRule            rules.Resolver
 	FileFilter            *rules.FileFilter
-	ChatModel             agentgo.ChatModel
+	ChatModel             chat.ChatModel
 	Tools                 *tool.Registry
 	MainToolDefs          []llm.ToolDef
 	Findings              *finding.Collector
@@ -607,20 +607,20 @@ func (a *Runner) maybeRunPlan(ctx context.Context, it Item, rule string) string 
 	pt := a.args.Template.PlanTask
 
 	// Render plan messages.
-	messages := make([]agentgo.Message, 0, len(pt.Messages))
+	messages := make([]chat.Message, 0, len(pt.Messages))
 	for _, m := range pt.Messages {
 		content := m.Content
 		content = strings.ReplaceAll(content, "{{current_system_date_time}}", a.currentDate)
 		content = strings.ReplaceAll(content, "{{current_file_path}}", it.Path)
 		content = strings.ReplaceAll(content, "{{system_rule}}", rule)
 		content = strings.ReplaceAll(content, "{{file_content}}", it.Content)
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 
 	fs := a.session.GetOrCreateScope(scanScope(it.Path))
 	rec := fs.AppendTaskRecord(recording.PlanTask, messages)
 
-	resp, err := rec.Call(ctx, a.args.ChatModel, agentgo.LLMRequest{Messages: messages, Config: &agentgo.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(pt.ReasoningEffort))}})
+	resp, err := rec.Call(ctx, a.args.ChatModel, chat.LLMRequest{Messages: messages, Config: &chat.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(pt.ReasoningEffort))}})
 	if err != nil {
 		fmt.Fprintf(console.Out(), "[ccr] scan plan failed for %s: %v (falling back to plan-less)\n", it.Path, err)
 		return noPlan
@@ -658,20 +658,20 @@ func (a *Runner) maybeRunProjectSummary(ctx context.Context, comments []finding.
 	}
 	payload := buildSummaryCommentsList(comments)
 
-	messages := make([]agentgo.Message, 0, len(pt.Messages))
+	messages := make([]chat.Message, 0, len(pt.Messages))
 	for _, m := range pt.Messages {
 		content := m.Content
 		content = strings.ReplaceAll(content, "{{comment_count}}", fmt.Sprintf("%d", len(comments)))
 		content = strings.ReplaceAll(content, "{{file_count}}", fmt.Sprintf("%d", len(fileSet)))
 		content = strings.ReplaceAll(content, "{{all_comments}}", payload)
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 
 	const pathKey = "__scan_project_summary__"
 	fs := a.session.GetOrCreateScope(scanScope(pathKey))
 	rec := fs.AppendTaskRecord(recording.MemoryCompressionTask, messages) // reuse existing task type
 
-	resp, err := rec.Call(ctx, a.args.ChatModel, agentgo.LLMRequest{Messages: messages, Config: &agentgo.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(pt.ReasoningEffort))}})
+	resp, err := rec.Call(ctx, a.args.ChatModel, chat.LLMRequest{Messages: messages, Config: &chat.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(pt.ReasoningEffort))}})
 	if err != nil {
 		fmt.Fprintf(console.Out(), "[ccr] scan project summary failed: %v\n", err)
 		return
@@ -732,10 +732,10 @@ func (a *Runner) maybeRunDedup(ctx context.Context, batchIdx, batchStart int) {
 	}
 
 	payload := buildDedupCommentsJSON(batchComments)
-	messages := make([]agentgo.Message, 0, len(dt.Messages))
+	messages := make([]chat.Message, 0, len(dt.Messages))
 	for _, m := range dt.Messages {
 		content := strings.ReplaceAll(m.Content, "{{batch_comments}}", payload)
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 
 	// Use a synthetic file path keyed by batch index so the session JSONL
@@ -744,7 +744,7 @@ func (a *Runner) maybeRunDedup(ctx context.Context, batchIdx, batchStart int) {
 	fs := a.session.GetOrCreateScope(scanScope(pathKey))
 	rec := fs.AppendTaskRecord(recording.MemoryCompressionTask, messages) // reuse existing task type; no scan-specific type to invent
 
-	resp, err := rec.Call(ctx, a.args.ChatModel, agentgo.LLMRequest{Messages: messages, Config: &agentgo.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: agentgo.NormalizeThinkingLevel(agentgo.ThinkingLevel(dt.ReasoningEffort))}})
+	resp, err := rec.Call(ctx, a.args.ChatModel, chat.LLMRequest{Messages: messages, Config: &chat.CallConfig{MaxTokens: a.args.Template.CompletionTokenLimit(), ThinkingLevel: chat.NormalizeThinkingLevel(chat.ThinkingLevel(dt.ReasoningEffort))}})
 	if err != nil {
 		fmt.Fprintf(console.Out(), "[ccr] scan dedup failed for batch #%d: %v (keeping originals)\n", batchIdx, err)
 		return
@@ -905,9 +905,9 @@ func formatPlanGuidance(raw string) string {
 // gets substituted into {{plan_guidance}}; callers should pass a non-empty
 // sentinel when planning is disabled so the surrounding section header in
 // the prompt template doesn't dangle.
-func (a *Runner) renderMessages(it Item, rule, planGuidance string) []agentgo.Message {
+func (a *Runner) renderMessages(it Item, rule, planGuidance string) []chat.Message {
 	rawMsgs := a.args.Template.MainTask.Messages
-	messages := make([]agentgo.Message, 0, len(rawMsgs))
+	messages := make([]chat.Message, 0, len(rawMsgs))
 	for _, m := range rawMsgs {
 		content := m.Content
 		content = strings.ReplaceAll(content, "{{plan_guidance}}", planGuidance)
@@ -917,7 +917,7 @@ func (a *Runner) renderMessages(it Item, rule, planGuidance string) []agentgo.Me
 		content = strings.ReplaceAll(content, "{{change_files}}", changeFilesScanLiteral)
 		content = strings.ReplaceAll(content, "{{file_content}}", it.Content)
 		content = strings.ReplaceAll(content, "{{requirement_background}}", a.args.Background)
-		messages = append(messages, agentgo.Message{Role: agentgo.Role(m.Role), Content: []agentgo.ContentBlock{agentgo.TextBlock(content)}})
+		messages = append(messages, chat.Message{Role: chat.Role(m.Role), Content: []chat.ContentBlock{chat.TextBlock(content)}})
 	}
 	return messages
 }

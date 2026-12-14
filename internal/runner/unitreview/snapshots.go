@@ -3,9 +3,10 @@ package unitreview
 import (
 	"encoding/json"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/compforge/go-stdx/slicesx"
+
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
 	"github.com/qiankunli/case-code-review/internal/unit"
@@ -14,7 +15,7 @@ import (
 // AttachMessages retains the exact repository snapshots that were admitted to
 // a Unit Review context. Prompt text and execution steering remain in Session
 // JSONL rather than becoming Unit state.
-func AttachMessages(reviewUnit *unit.Unit, messages []agentgo.AgentMessage) {
+func AttachMessages(reviewUnit *unit.Unit, messages []chat.AgentMessage) {
 	if reviewUnit == nil {
 		return
 	}
@@ -58,7 +59,7 @@ func AttachResult(reviewUnit *unit.Unit, name string, args map[string]any, resul
 	decoded := msg.FromLLM(msg.LLMToolResult{
 		Tool: name, Arguments: args, Content: result,
 	})
-	AttachMessages(reviewUnit, []agentgo.AgentMessage{decoded})
+	AttachMessages(reviewUnit, []chat.AgentMessage{decoded})
 }
 
 func fileSnapshot(file *msg.File) unit.FileSnapshot {

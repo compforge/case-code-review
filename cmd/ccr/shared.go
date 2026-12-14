@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/rules"
 	"github.com/qiankunli/case-code-review/internal/config/template"
@@ -112,7 +112,7 @@ func resolveWorkingDir(input string, requireGit bool) (string, bool, error) {
 // adjusted template (mutated in place via ApplyLanguage), the LLM client,
 // the resolved model name, and a fresh comment collector.
 type llmRuntime struct {
-	Client       agentgo.ChatModel
+	Client       chat.ChatModel
 	Model        string
 	PlanToolDefs []llm.ToolDef
 	MainToolDefs []llm.ToolDef

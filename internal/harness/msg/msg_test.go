@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 func TestWrapCreatesAgentMessages(t *testing.T) {
-	wire := []agentgo.Message{{Role: agentgo.RoleSystem, Content: []agentgo.ContentBlock{agentgo.TextBlock("you are a reviewer")}}, {Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("review this")}}, {Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{agentgo.TextBlock("thinking…")}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: "c1", Name: "search_code", Args: json.RawMessage(`{"q":"x"}`)}))}, {Role: agentgo.RoleTool, Content: []agentgo.ContentBlock{agentgo.TextBlock("3 hits")}, Metadata: map[string]any{"tool_call_id": "c1"}}, {Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock("done")}}}
+	wire := []chat.Message{{Role: chat.RoleSystem, Content: []chat.ContentBlock{chat.TextBlock("you are a reviewer")}}, {Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("review this")}}, {Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{chat.TextBlock("thinking…")}, chat.ToolCallBlock(chat.ToolCall{ID: "c1", Name: "search_code", Args: json.RawMessage(`{"q":"x"}`)}))}, {Role: chat.RoleTool, Content: []chat.ContentBlock{chat.TextBlock("3 hits")}, Metadata: map[string]any{"tool_call_id": "c1"}}, {Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock("done")}}}
 	got := Wrap(wire)
 	if len(got) != len(wire) {
 		t.Fatal("conversion must remain 1:1")

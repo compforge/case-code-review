@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
-	agentsession "github.com/compforge/agentgo/session"
+	agentsession "github.com/qiankunli/case-code-review/internal/session"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
@@ -22,21 +22,21 @@ import (
 
 type nativeRecordingModel struct {
 	t        *testing.T
-	request  agentgo.LLMRequest
-	response *agentgo.LLMResponse
+	request  chat.LLMRequest
+	response *chat.LLMResponse
 	err      error
 }
 
-func (m nativeRecordingModel) Generate(_ context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
-	config := agentgo.ResolveCallConfig(opts)
+func (m nativeRecordingModel) Generate(_ context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
+	config := chat.ResolveCallConfig(opts)
 	if !reflect.DeepEqual(messages, m.request.Messages) || !reflect.DeepEqual(tools, m.request.Tools) || !reflect.DeepEqual(&config, m.request.Config) {
 		m.t.Fatal("recording changed native call")
 	}
 	return m.response, m.err
 }
 func (m nativeRecordingModel) SupportsTools() bool { return true }
-func (m nativeRecordingModel) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return m.Generate(ctx, messages, tools, opts...) })
+func (m nativeRecordingModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return m.Generate(ctx, messages, tools, opts...) })
 }
 
 func readAuxiliaryEvents(t *testing.T, review *Review) []agentsession.EventData {
@@ -56,7 +56,7 @@ func readAuxiliaryEvents(t *testing.T, review *Review) []agentsession.EventData 
 	defer file.Close()
 	var events []agentsession.EventData
 	_, err = agentsession.Read(file, func(record agentsession.Record) error {
-		if record.Type != string(agentgo.EventModelRequest) && record.Type != string(agentgo.EventModelExecEnd) && record.Type != string(agentgo.EventModelAttempt) {
+		if record.Type != string(chat.EventModelRequest) && record.Type != string(chat.EventModelExecEnd) && record.Type != string(chat.EventModelAttempt) {
 			return nil
 		}
 		var event agentsession.EventData
@@ -80,12 +80,12 @@ func TestAuxiliarySessionPreservesNativeContract(t *testing.T) {
 			review := New(t.TempDir(), "test", "model", SessionOptions{})
 			defer review.Finalize()
 			scope := review.GetOrCreateScope(Scope{ID: "plan", Kind: "unit"})
-			state := &agentgo.ProviderState{Provider: "test", Model: "model", Data: json.RawMessage(`{"signature":"opaque"}`)}
-			thinking := agentgo.ThinkingBlock("reasoning")
+			state := &chat.ProviderState{Provider: "test", Model: "model", Data: json.RawMessage(`{"signature":"opaque"}`)}
+			thinking := chat.ThinkingBlock("reasoning")
 			thinking.ProviderState = state
-			response := &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{thinking, agentgo.TextBlock("partial answer")}, StopReason: agentgo.StopReasonLength, Usage: &agentgo.Usage{Input: 3, Output: 7, Reasoning: 5}, Metadata: map[string]any{"route_endpoint": "primary"}}}
+			response := &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{thinking, chat.TextBlock("partial answer")}, StopReason: chat.StopReasonLength, Usage: &chat.Usage{Input: 3, Output: 7, Reasoning: 5}, Metadata: map[string]any{"route_endpoint": "primary"}}}
 			temperature := 0.2
-			request := agentgo.LLMRequest{Messages: []agentgo.Message{response.Message, agentgo.UserMsg("continue")}, Tools: []agentgo.ToolSpec{{Name: "inspect", Parameters: map[string]any{"type": "object"}}}, Config: &agentgo.CallConfig{Temperature: &temperature, ThinkingLevel: "xhigh", ThinkingBudget: 128, MaxTokens: 256, SessionID: "session", PromptCacheKey: "prefix", ToolChoice: map[string]any{"name": "inspect"}, ResponseFormat: &agentgo.ResponseFormat{Type: agentgo.ResponseFormatJSONObject}}}
+			request := chat.LLMRequest{Messages: []chat.Message{response.Message, chat.UserMsg("continue")}, Tools: []chat.ToolSpec{{Name: "inspect", Parameters: map[string]any{"type": "object"}}}, Config: &chat.CallConfig{Temperature: &temperature, ThinkingLevel: "xhigh", ThinkingBudget: 128, MaxTokens: 256, SessionID: "session", PromptCacheKey: "prefix", ToolChoice: map[string]any{"name": "inspect"}, ResponseFormat: &chat.ResponseFormat{Type: chat.ResponseFormatJSONObject}}}
 			model := nativeRecordingModel{t: t, request: request, response: response}
 			if failed {
 				model.err = errors.New("partial provider failure")
@@ -115,7 +115,7 @@ func TestAuxiliarySessionPreservesNativeContract(t *testing.T) {
 				}
 				if len(body) > 0 {
 					responses++
-					var message agentgo.Message
+					var message chat.Message
 					if err := codec.Unmarshal(body, &message); err != nil {
 						t.Fatal(err)
 					}
@@ -168,11 +168,11 @@ func TestAuxiliarySessionRecordsRouterAttempts(t *testing.T) {
 	review := New(t.TempDir(), "test", "test", SessionOptions{})
 	defer review.Finalize()
 	scope := review.GetOrCreateScope(Scope{ID: "plan", Kind: "unit"})
-	_, err := llm.Call(t.Context(), scope.RecordingModel(model, PlanTask), agentgo.LLMRequest{Messages: []agentgo.Message{agentgo.UserMsg("review")}})
+	_, err := llm.Call(t.Context(), scope.RecordingModel(model, PlanTask), chat.LLMRequest{Messages: []chat.Message{chat.UserMsg("review")}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var attempts []agentgo.ModelAttempt
+	var attempts []chat.ModelAttempt
 	for _, event := range readAuxiliaryEvents(t, review) {
 		if event.ModelAttempt != nil {
 			attempts = append(attempts, *event.ModelAttempt)

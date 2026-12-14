@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/config/template"
 	"github.com/qiankunli/case-code-review/internal/harness"
@@ -22,10 +22,10 @@ type Hook struct {
 	WorkerPool   *harness.WorkerPool
 	Session      *recording.Review
 	ChangeLookup func(path string) *change.Change
-	ChatModel    agentgo.ChatModel
+	ChatModel    chat.ChatModel
 	Template     template.Template
 	Relocation   bool
-	RecordUsage  func(*agentgo.Usage)
+	RecordUsage  func(*chat.Usage)
 }
 
 var _ harness.ToolHandler = (*Hook)(nil)

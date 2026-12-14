@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
 // FileContextView describes how much navigation context was supplied for a
@@ -64,12 +64,12 @@ func NewFileContext(entries []FileContextEntry) *FileContext {
 	return &FileContext{messageMeta: newMessageMeta(), entries: copyEntries}
 }
 
-func (c *FileContext) renderCurrent() agentgo.Message {
+func (c *FileContext) renderCurrent() chat.Message {
 	return c.render(c.representation)
 }
 
-func (c *FileContext) GetRole() agentgo.Role { return domainRole(c.renderCurrent()) }
-func (c *FileContext) Raw() agentgo.AgentMessage {
+func (c *FileContext) GetRole() chat.Role { return domainRole(c.renderCurrent()) }
+func (c *FileContext) Raw() chat.AgentMessage {
 	raw := c.clone()
 	raw.representation = fileContextDetailed
 	return raw
@@ -77,11 +77,11 @@ func (c *FileContext) Raw() agentgo.AgentMessage {
 func (c *FileContext) TextContent() string     { return domainText(c.renderCurrent()) }
 func (c *FileContext) ThinkingContent() string { return "" }
 func (c *FileContext) HasToolCalls() bool      { return domainHasToolCalls(c.renderCurrent()) }
-func (c *FileContext) ToMessage() (agentgo.Message, bool) {
+func (c *FileContext) ToMessage() (chat.Message, bool) {
 	return domainToMessage(c.renderCurrent(), "", c.GetTimestamp())
 }
 
-func (c *FileContext) render(representation fileContextRepresentation) agentgo.Message {
+func (c *FileContext) render(representation fileContextRepresentation) chat.Message {
 	var b strings.Builder
 	b.WriteString("INITIAL FILE CONTEXT (outline/reference are navigation hints; exact source, when present, is supplied as separate file messages):\n")
 	for _, entry := range c.entries {
@@ -107,25 +107,25 @@ func (c *FileContext) render(representation fileContextRepresentation) agentgo.M
 			}
 		}
 	}
-	return agentgo.Message{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock(strings.TrimRight(b.String(), "\n"))}}
+	return chat.Message{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock(strings.TrimRight(b.String(), "\n"))}}
 }
 
-func (c *FileContext) Compact(expect float64) (agentgo.AgentMessage, float64) {
+func (c *FileContext) Compact(expect float64) (chat.AgentMessage, float64) {
 	next := c.clone()
 	next.representation, expect = compactRepresentation(expect, c.representation, fileContextReferences, next.render)
 	return next, expect
 }
 func (c *FileContext) Priority() int { return c.priority }
 
-func (c *FileContext) ContextItems() []agentgo.ContextItem {
-	out := make([]agentgo.ContextItem, len(c.entries))
+func (c *FileContext) ContextItems() []chat.ContextItem {
+	out := make([]chat.ContextItem, len(c.entries))
 	for i, entry := range c.entries {
 		representation := entry.View
 		if c.representation >= fileContextReferences && representation == ViewOutline {
 			representation = ViewReference
 		}
-		out[i] = agentgo.ContextItem{
-			ContextKey:     agentgo.ContextKey{Kind: "file", Identity: entry.Path},
+		out[i] = chat.ContextItem{
+			ContextKey:     chat.ContextKey{Kind: "file", Identity: entry.Path},
 			Representation: string(representation), Reason: entry.Reason, Ref: entry.Ref,
 		}
 	}

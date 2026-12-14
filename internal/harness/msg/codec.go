@@ -3,16 +3,16 @@ package msg
 import (
 	"time"
 
-	"github.com/compforge/agentgo"
-	"github.com/compforge/agentgo/codec"
-	agentcontext "github.com/compforge/agentgo/context"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	"github.com/qiankunli/case-code-review/internal/transcript/codec"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 )
 
 // Codec preserves CCR message identity, raw evidence and current compaction view
-// in local AgentGo Sessions. It never turns a domain message into plain text.
+// in CCR execution journals. It never turns a domain message into plain text.
 func Codec(extra ...codec.Option) (codec.Codec, error) {
-	options := append(agentcontext.CodecOptions(), CodecOptions()...)
-	return agentgo.NewCodec(append(options, extra...)...)
+	options := append(memory.CodecOptions(), CodecOptions()...)
+	return chat.NewCodec(append(options, extra...)...)
 }
 
 // +spec=`Session codecs accept both pointer constructors and the value views returned by Raw/Compact without losing message type or evidence`
@@ -38,7 +38,7 @@ func CodecOptions() []codec.Option {
 }
 
 type instructionRecord struct {
-	Message agentgo.Message `codec:"message"`
+	Message chat.Message `codec:"message"`
 }
 type instructionCodec struct{}
 
@@ -266,8 +266,8 @@ func (toolReceiptCodec) Decode(v toolReceiptRecord) (ToolReceipt, error) {
 }
 
 type toolViewRecord struct {
-	AgentMessage agentgo.AgentMessage `codec:"agent_message"`
-	Content      string               `codec:"content"`
+	AgentMessage chat.AgentMessage `codec:"agent_message"`
+	Content      string            `codec:"content"`
 }
 type toolViewCodec struct{}
 

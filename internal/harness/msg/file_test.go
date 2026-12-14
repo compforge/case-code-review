@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/llm"
 )
@@ -131,7 +131,7 @@ func TestFileCompactionPreservesRangeAndPairing(t *testing.T) {
 func TestFileCompactChoosesItsOwnRepresentationByRatio(t *testing.T) {
 	f := mkFile(t, "pkg/a.go", 120, 10, 40)
 	f.ConfigurePresentation("code under review", "File outline: pkg/a.go\nfunc F()")
-	textOf := func(message agentgo.Message) string {
+	textOf := func(message chat.Message) string {
 		return message.TextContent()
 	}
 
@@ -164,7 +164,7 @@ func TestDedupFiles(t *testing.T) {
 	partial := mkFile(t, "pkg/a.go", 120, 5, 20) // overlaps but not covered by newer
 	newer := mkFile(t, "pkg/a.go", 120, 10, 60)  // covers old, not partial
 
-	msgs := []agentgo.AgentMessage{Text("user", "task"), old, other, partial, Text("assistant", "…"), newer}
+	msgs := []chat.AgentMessage{Text("user", "task"), old, other, partial, Text("assistant", "…"), newer}
 	projected, n := DedupFiles(msgs)
 	if n != 1 {
 		t.Fatalf("stubbed = %d, want 1", n)

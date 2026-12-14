@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/board"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
@@ -62,7 +62,7 @@ return {verified: text.includes("1|first") && text.includes("1|second"), grants:
 	if err != nil {
 		t.Fatal(err)
 	}
-	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &unitScriptedClient{responses: []*chat.LLMResponse{
 		unitToolResponse("script", "codemode", string(args), "", 0),
 		unitToolResponse("direct", "read_files", `{"reads":[{"file_path":"b.go"}]}`, "", 0),
 		unitTextResponse("Finished"),
@@ -75,7 +75,7 @@ return {verified: text.includes("1|first") && text.includes("1|second"), grants:
 		t.Fatal(err)
 	}
 	defer executor.CloseCodeMode(context.Background())
-	outcome, err := executor.Run(t.Context(), []agentgo.AgentMessage{
+	outcome, err := executor.Run(t.Context(), []chat.AgentMessage{
 		msg.Text("user", "review"), msg.NewFile("a.go", 1, 1, 1, preloaded),
 	}, recording.Scope{ID: "unit-1", Paths: []string{"a.go"}}, nil, time.Time{})
 	if err != nil || outcome.State != "completed" {
@@ -86,10 +86,10 @@ return {verified: text.includes("1|first") && text.includes("1|second"), grants:
 	}
 	var toolResults []string
 	for _, message := range client.requests[1] {
-		if message.Role == agentgo.RoleUser && strings.Contains(message.TextContent(), "b.go lines") {
+		if message.Role == chat.RoleUser && strings.Contains(message.TextContent(), "b.go lines") {
 			t.Fatalf("nested read marked visible: %s", message.TextContent())
 		}
-		if message.Role == agentgo.RoleTool {
+		if message.Role == chat.RoleTool {
 			toolResults = append(toolResults, message.TextContent())
 		}
 	}
@@ -105,8 +105,8 @@ return {verified: text.includes("1|first") && text.includes("1|second"), grants:
 		t.Fatalf("script evidence=%s err=%v", toolResults[0], err)
 	}
 	last := client.requests[2]
-	if !slices.ContainsFunc(last, func(m agentgo.Message) bool {
-		return m.Role == agentgo.RoleTool && m.Metadata["tool_call_id"] == "direct" && strings.Contains(m.TextContent(), "1|second")
+	if !slices.ContainsFunc(last, func(m chat.Message) bool {
+		return m.Role == chat.RoleTool && m.Metadata["tool_call_id"] == "direct" && strings.Contains(m.TextContent(), "1|second")
 	}) {
 		t.Fatalf("direct read after hidden script read: %v", last)
 	}
@@ -121,7 +121,7 @@ func TestUnitExecutorRunsHarnessAndAggregatesFacts(t *testing.T) {
 		return "echo:" + args["value"].(string), nil
 	}))
 	registry.Freeze()
-	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &unitScriptedClient{responses: []*chat.LLMResponse{
 		unitToolResponse("call-1", "echo", `{"value":"ok"}`, "route-a", 7),
 		unitToolResponse("call-2", "submit_hypothesis", `{"path":"a.go","content":"issue","existing_code":"x","trigger":"input","impact":"failure","change_attribution":"changed here","evidence":["a.go:1"],"uncertainty":"","category":"bug","severity":"high"}`, "route-a", 3),
 		unitTextResponse("No material lead remains."),
@@ -141,7 +141,7 @@ func TestUnitExecutorRunsHarnessAndAggregatesFacts(t *testing.T) {
 		MaxTokens: 1_000,
 	}, &HypothesisHook{}, nil)
 
-	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	outcome, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "review"),
 	}, recording.Scope{ID: "unit-1", Kind: "unit", Paths: []string{"a.go"}}, nil, time.Time{})
 	if err != nil {
@@ -170,7 +170,7 @@ func TestUnitExecutorSubmitsHypothesesIncrementally(t *testing.T) {
 		return "next lead checked", nil
 	}))
 	registry.Freeze()
-	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &unitScriptedClient{responses: []*chat.LLMResponse{
 		unitToolResponse("submit-1", "submit_hypothesis", `{"path":"a.go","content":"first issue","existing_code":"x","trigger":"first trigger","impact":"first failure","change_attribution":"changed here","evidence":["a.go:1"],"uncertainty":"","category":"bug","severity":"high"}`, "route-a", 1),
 		unitToolResponse("check-2", "echo", `{}`, "route-a", 1),
 		unitToolResponse("submit-3", "submit_hypothesis", `{"path":"a.go","content":"second issue","existing_code":"y","trigger":"second trigger","impact":"second failure","change_attribution":"changed here","evidence":["a.go:2"],"uncertainty":"","category":"bug","severity":"medium"}`, "route-a", 1),
@@ -187,7 +187,7 @@ func TestUnitExecutorSubmitsHypothesesIncrementally(t *testing.T) {
 		Session:   &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
 	}, hook, nil)
 
-	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	outcome, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "review"),
 	}, recording.Scope{ID: "unit-1", Kind: "unit", Paths: []string{"a.go"}}, nil, time.Time{})
 	if err != nil {
@@ -202,7 +202,7 @@ func TestUnitExecutorSubmitsHypothesesIncrementally(t *testing.T) {
 }
 
 func TestUnitExecutorCompletesSimpleReviewImmediately(t *testing.T) {
-	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &unitScriptedClient{responses: []*chat.LLMResponse{
 		unitTextResponse("The supplied diff has no material defect mechanism."),
 	}}
 	t.Setenv("HOME", t.TempDir())
@@ -215,7 +215,7 @@ func TestUnitExecutorCompletesSimpleReviewImmediately(t *testing.T) {
 		Session:   history,
 	}, &HypothesisHook{}, nil)
 
-	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	outcome, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "review"),
 	}, recording.Scope{ID: "unit-1", Kind: "unit", Paths: []string{"a.go"}}, nil, time.Time{})
 	if err != nil {
@@ -233,7 +233,7 @@ func TestUnitExecutorReturnsIncompleteOutcome(t *testing.T) {
 		return "ok", nil
 	}))
 	registry.Freeze()
-	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &unitScriptedClient{responses: []*chat.LLMResponse{
 		unitToolResponse("call-1", "echo", `{}`, "", 0),
 	}}
 	executor := NewExecutor(ExecutorConfig{
@@ -249,7 +249,7 @@ func TestUnitExecutorReturnsIncompleteOutcome(t *testing.T) {
 		Session:             &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
 	}, nil, nil)
 
-	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	outcome, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "review"),
 	}, recording.Scope{ID: "unit-1", Paths: []string{"a.go"}}, nil, time.Time{})
 	if err != nil {
@@ -270,7 +270,7 @@ func TestUnitExecutorAdaptsBoardWithoutExposingItToHarness(t *testing.T) {
 		From: "unit-2", Turn: 1, Level: board.LevelConfirmed,
 		Paths: []string{"a.go"}, Text: "peer read the caller",
 	})
-	client := &unitScriptedClient{responses: []*agentgo.LLMResponse{
+	client := &unitScriptedClient{responses: []*chat.LLMResponse{
 		unitToolResponse("call-1", "post_bulletin", `{"text":"check the callee","paths":["a.go"]}`, "", 0),
 		unitTextResponse("No material lead remains."),
 	}}
@@ -286,7 +286,7 @@ func TestUnitExecutorAdaptsBoardWithoutExposingItToHarness(t *testing.T) {
 		Session:             &recording.Review{Scopes: make(map[string]*recording.ReviewScope)},
 	}, &HypothesisHook{}, sharedBoard)
 
-	outcome, err := executor.Run(context.Background(), []agentgo.AgentMessage{
+	outcome, err := executor.Run(context.Background(), []chat.AgentMessage{
 		msg.Text("user", "review"),
 	}, recording.Scope{ID: "unit-1", Paths: []string{"a.go"}}, nil, time.Time{})
 	if err != nil {
@@ -322,11 +322,11 @@ func TestUnitExecutionDoesNotPublishHypothesisAsConfirmedFact(t *testing.T) {
 
 type unitScriptedClient struct {
 	mu        sync.Mutex
-	responses []*agentgo.LLMResponse
-	requests  [][]agentgo.Message
+	responses []*chat.LLMResponse
+	requests  [][]chat.Message
 }
 
-func (c *unitScriptedClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c *unitScriptedClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, messages)
@@ -351,16 +351,16 @@ func unitToolDef(name string) llm.ToolDef {
 	}
 }
 
-func unitToolResponse(id, name, arguments, alias string, totalTokens int64) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: append([]agentgo.ContentBlock{}, agentgo.ToolCallBlock(agentgo.ToolCall{ID: id, Name: name, Args: json.RawMessage(arguments)})), StopReason: agentgo.StopReason(
+func unitToolResponse(id, name, arguments, alias string, totalTokens int64) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: append([]chat.ContentBlock{}, chat.ToolCallBlock(chat.ToolCall{ID: id, Name: name, Args: json.RawMessage(arguments)})), StopReason: chat.StopReason(
 		"tool_calls",
-	), Usage: &agentgo.Usage{Input: int(totalTokens), TotalTokens: int(totalTokens)}, Metadata: map[string]any{"model": "served-model",
+	), Usage: &chat.Usage{Input: int(totalTokens), TotalTokens: int(totalTokens)}, Metadata: map[string]any{"model": "served-model",
 		"route_endpoint": alias,
 	}}}
 }
 
-func unitTextResponse(text string) *agentgo.LLMResponse {
-	return &agentgo.LLMResponse{Message: agentgo.Message{Role: agentgo.RoleAssistant, Content: []agentgo.ContentBlock{agentgo.TextBlock(text)}, StopReason: agentgo.StopReason(
+func unitTextResponse(text string) *chat.LLMResponse {
+	return &chat.LLMResponse{Message: chat.Message{Role: chat.RoleAssistant, Content: []chat.ContentBlock{chat.TextBlock(text)}, StopReason: chat.StopReason(
 		"stop",
 	)}}
 }
@@ -386,6 +386,6 @@ func recordedRequests(t *testing.T, review *recording.Review) []map[string]any {
 }
 
 func (c *unitScriptedClient) SupportsTools() bool { return true }
-func (c *unitScriptedClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c *unitScriptedClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

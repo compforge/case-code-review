@@ -7,7 +7,7 @@ CCR 用两个视角观察同一次执行：**SessionView 看一个 Agent Session
 ```text
 <review-id>.jsonl             Review 业务日志：元数据、Operation 状态、产物和终态
 <review-id>.sessions/
-  <local-file>.jsonl          AgentGo 原生 Session：模型、工具、消息和恢复数据
+  <local-file>.jsonl          CCR v2 Session：模型、工具、消息和恢复数据
 ```
 
 JobView 是读取时的投影，不再持久化另一份完整 View，也没有独立的 `.timeline` 文件。
@@ -22,7 +22,7 @@ JobView 根据明确的 Unit 归属选择 Operation，再通过 Session/run/exec
 
 Job 使用 `schema_version: "agent-ledger/job@1"`、`job.source: "ccr"` 和
 `job.id: "<review-id>/<unit-id>"`。业务 Operation 保留原 ID、父子关系和源头时间；导入的 ModelCall / ToolCall
-保留 `session.source: "agentgo"`、原 Session ID、Run ID 和原 Node ID。
+保留 `session.source: "pig"`、原 Session ID、Run ID 和原 Node ID。
 
 Goal 来自 `review_unit`，Result 包含 Unit 终态与相关 Hypothesis、Assessment、Trial、Finding 等业务证据。
 Unit debrief / 最终 Completion 决定完成状态；操作返回成功、Review 关闭或没有 Finding 都不能单独证明 Job 完成。
@@ -32,16 +32,20 @@ Unit debrief / 最终 Completion 决定完成状态；操作返回成功、Revie
 ## 1. Review 业务日志与局部 Session
 
 `internal/recording.Review` 只管理业务元数据、产物、scope 计数和录制文件生命周期，
-不保留全局对话历史。Review 不支持恢复中断的整体执行；局部循环由 PiG 调度，Harness 将执行事实写入兼容的 AgentGo Session。
+不保留全局对话历史。Review 不支持恢复中断的整体执行；局部循环由 PiG 调度，Harness 将执行事实写入CCR v2 Session。
 同一 R2 Lane 保留上下文的连续 Execution 复用一个 Session，每次调用 loop 创建新的 Run。
 探索超时后的收卷也创建新的 Run，避免与失败尝试混淆。
 
-AgentGo Session 使用原生 JSONL 协议，记录 `model_request`、`model_exec_end`、`tool_exec_end`、
+PiG 的 `RunAgentLoop` 在 CCR 内嵌执行。CCR 按调用记录实际请求、模型返回、工具结果和检查点。
+读取时，`internal/session` 用 Agent Ledger 的 `go/pig/observation` 和共享 `observation.Builder` 生成 SessionView。
+PiG coding session 的 v3 entry tree 有独立读取入口，CCR 没有把它用作执行日志。
+
+CCR v2 Session 使用独立的 JSONL 格式，记录 `model_request`、`model_exec_end`、`tool_exec_end`、
 消息提交、context projection/compaction 和 run 边界。模型、工具正文只在这里存储。
-CCR 的领域消息通过 AgentGo codec 注册内容类型，保留原始证据和当前压缩视图，不修改 Session envelope。
-Harness 在 Execution 终态边界保存一次局部 AgentGo checkpoint，供加载对话状态；运行期间按事件记录，
+CCR 的领域消息通过 CCR codec 注册内容类型，保留原始证据和当前压缩视图，不修改 Session envelope。
+Harness 在 Execution 终态边界保存一次局部 CCR checkpoint，供加载对话状态；运行期间按事件记录，
 不按 turn 或定时保存完整状态，也不复制全局 Snapshot。辅助规划、定位等单次模型调用同样使用
-AgentGo Session 记录请求和结果。
+CCR v2 Session 记录请求和结果。
 
 Operation 从业务视角组织 Review → Unit/Lane → R1/R2/Trial（R3），并记录 CCR 拥有的构图、等待等非 loop 工作。
 调用 Operation 的 `session_ref` 只有 `session_id`、`run_id`、`execution_id` 和 `attempt`；
@@ -54,7 +58,7 @@ Go 的 `ReadJournal(path)` 只读取业务日志，`ReadJob(path, unitID)` 只�
 供 Viewer、stats、export、eval 使用的 `llm_request`/`llm_response`/`tool_result` 等对象是查询投影，
 不会再落盘成一份全局会话历史。业务 artifact、finding、debrief 仍保存在 Review 元数据文件。
 
-Review 业务日志的 schema 为 **14**，旧版 schema 显式不兼容；AgentGo Session 使用自己的格式版本。读端接受完整前缀后的截断末行并显示缺口，完整行损坏不静默跳过。
+Review 业务日志的 schema 为 **14**，旧版 schema 显式不兼容；CCR 2.0.0 的执行记录只读取版本 2，不支持旧版 JSONL。读端接受完整前缀后的截断末行并显示缺口，完整行损坏不静默跳过。
 局部 Session 缺失或损坏时保留可用业务日志，并标记记录不完整；不能将其解释成没有调用或已成功。
 写入失败报告 execution/session 身份，继续排空 loop 事件，不改变业务运行结果。
 
@@ -197,7 +201,7 @@ Session JSONL 是本地执行事实源，不是对外发布协议。需要在长
 
 ## 2. Viewer：Review 工作区与三种 View
 
-Viewer 是只读渲染层。Review 业务日志、原生 AgentGo Session 是事实源；查看页面不执行评审、
+Viewer 是只读渲染层。Review 业务日志、CCR v2 Session 是事实源；查看页面不执行评审、
 采集 Forge 标注或运行评价。Trajectory 是标准化的执行记录，Session View 是对执行过程的渲染；
 Job View 按业务关联组合多个 Session 的片段，Prompt View 展示某次模型调用实际收到的消息。
 

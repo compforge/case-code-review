@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -18,7 +18,7 @@ func TestExecutionBoundsModelOutputWithoutSuppressingReread(t *testing.T) {
 	registry := tool.NewRegistry()
 	registry.Register(provider)
 	registry.Freeze()
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("read-1", "read_files", `{"reads":[{"file_path":"pkg/a.go"}]}`, nil),
 		toolCallResponseID("read-2", "read_files", `{"reads":[{"file_path":"pkg/a.go","start_line":1,"end_line":1}]}`, nil),
 		toolCallResponseID("done", "task_done", `{}`, nil),
@@ -28,7 +28,7 @@ func TestExecutionBoundsModelOutputWithoutSuppressingReread(t *testing.T) {
 	defer history.Finalize()
 	scope := recording.Scope{ID: "bounded", Kind: "unit", Paths: []string{"pkg/a.go"}}
 	result, err := runExecution(context.Background(), ExecutionSpec{
-		ChatModel: client, Messages: []agentgo.AgentMessage{msg.Text("user", "review this unit")},
+		ChatModel: client, Messages: []chat.AgentMessage{msg.Text("user", "review this unit")},
 		ToolDefs: []llm.ToolDef{toolDef("read_files"), toolDef("task_done")}, Tools: registry,
 		Session: history, Scope: scope, MaxTurns: 3, ContextWindow: 100_000, FileDedupEnabled: true,
 	})

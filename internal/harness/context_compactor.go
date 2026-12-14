@@ -3,19 +3,19 @@ package harness
 import (
 	"context"
 
-	"github.com/compforge/agentgo"
-	agentcontext "github.com/compforge/agentgo/context"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
 	"github.com/qiankunli/case-code-review/internal/telemetry"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
+	memory "github.com/qiankunli/case-code-review/internal/transcript/memory"
 
 	"github.com/qiankunli/case-code-review/internal/harness/compactor"
 )
 
-// newContextCompactor wires CCR policy to AgentGo's context engine.
-func newContextCompactor(spec ExecutionSpec, model agentgo.ChatModel, window, reserve int) agentcontext.Compactor {
+// newContextCompactor wires CCR policy to the transcript compactor.
+func newContextCompactor(spec ExecutionSpec, model chat.ChatModel, window, reserve int) memory.Compactor {
 	return &compactor.ZoneCompactor{
 		KeepRecentTokens: max(window/4, 1), LimitTokens: window - reserve, Window: window, EvictFiles: spec.FileEvictEnabled, Observe: recordZoneCompaction,
-		Summary: agentcontext.NewSummaryCompactor(agentcontext.FullSummaryConfig{Model: model, ContextWindow: window, ReserveTokens: reserve, KeepRecentTokens: 1, SystemPrompt: spec.CompressionSystemPrompt, SummaryPrompt: spec.CompressionPrompt}),
+		Summary: memory.NewSummaryCompactor(memory.FullSummaryConfig{Model: model, ContextWindow: window, ReserveTokens: reserve, SystemPrompt: spec.CompressionSystemPrompt, SummaryPrompt: spec.CompressionPrompt}),
 	}
 }
 

@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -180,7 +180,7 @@ func (a *Runner) preloadSpans(
 
 // assembleReviewMessages keeps [system, task] as a stable prefix and appends
 // every selected source range as a separate full-fidelity File message.
-func (a *Runner) assembleReviewMessages(build func(unitSlot, relatedSlot string) []agentgo.Message, own, related []*msg.File, initial []msg.FileContextEntry, materials ...agentgo.AgentMessage) []agentgo.AgentMessage {
+func (a *Runner) assembleReviewMessages(build func(unitSlot, relatedSlot string) []chat.Message, own, related []*msg.File, initial []msg.FileContextEntry, materials ...chat.AgentMessage) []chat.AgentMessage {
 	unitSlot := sourceNotPreloaded
 	if len(own) > 0 {
 		unitSlot = unitSourcePointer
@@ -194,7 +194,7 @@ func (a *Runner) assembleReviewMessages(build func(unitSlot, relatedSlot string)
 	// Only the source-separated review task is pinned. Generic Wrap also serves
 	// scan prompts that can contain whole files and must remain compressible.
 	for i, message := range out {
-		if wire, ok := message.(agentgo.Message); ok && wire.Role == agentgo.RoleUser && !wire.HasToolCalls() {
+		if wire, ok := message.(chat.Message); ok && wire.Role == chat.RoleUser && !wire.HasToolCalls() {
 			out[i] = msg.Instruction{Message: wire}
 		}
 	}

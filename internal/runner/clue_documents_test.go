@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/llm"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 	"github.com/qiankunli/case-code-review/internal/unit"
 )
 
@@ -27,12 +27,12 @@ func TestClueDocumentsLeaveFixedInstructionsAndShareBody(t *testing.T) {
 		t.Fatal("lost clue identity or changed Unit facts")
 	}
 	for _, document := range documents {
-		if _, ok := document.(interface{ FixedContext() agentgo.AgentMessage }); ok {
+		if _, ok := document.(interface{ FixedContext() chat.AgentMessage }); ok {
 			t.Fatal("doc is a fixed instruction")
 		}
 	}
-	withClueManager(t, documents, func(manager agentgo.ArtifactManager) {
-		projected := msg.TransformMaterials(agentgo.ProjectInput{Messages: documents, Artifacts: manager})
+	withClueManager(t, documents, func(manager chat.ArtifactManager) {
+		projected := msg.TransformMaterials(chat.ProjectInput{Messages: documents, Artifacts: manager})
 		var content strings.Builder
 		for _, message := range projected {
 			content.WriteString(message.TextContent())

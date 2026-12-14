@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -17,12 +17,12 @@ func TestExecutionArtifactRegistrationAndContinuation(t *testing.T) {
 	defer session.Close()
 	initial := msg.NewFile("a.go", 1, 1, 2, "File: a.go (Total lines: 2)\nIS_TRUNCATED: true\nLINE_RANGE: 1-1\n1|first\n")
 	source := "File: a.go (Total lines: 2)\nIS_TRUNCATED: false\nLINE_RANGE: 1-2\n1|first\n2|second\n"
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponseID("read", "read_files", `{"reads":[{"file_path":"a.go","start_line":1,"end_line":2}]}`, nil),
 		toolCallResponse("task_done", `{}`, nil),
 	}}
 	result, err := runExecution(t.Context(), ExecutionSpec{LoopSession: session,
-		ChatModel: client, Messages: []agentgo.AgentMessage{initial},
+		ChatModel: client, Messages: []chat.AgentMessage{initial},
 		ToolDefs: []llm.ToolDef{toolDef("read_files"), toolDef("task_done")},
 		ToolHandler: toolHandlerFunc(func(_ context.Context, request ToolRequest) (tool.TaskCheckpoint, bool) {
 			if request.Tool.Name() == "read_files" {
@@ -66,9 +66,9 @@ func TestExecutionArtifactRegistrationAndContinuation(t *testing.T) {
 
 	// Continuation may retain only a summary. Materials survive independently,
 	// but cannot by themselves make any source line count as visible evidence.
-	session.state.Messages = []agentgo.AgentMessage{msg.Text("user", "summary")}
-	continuationClient := &scriptedClient{responses: []*agentgo.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}
-	continued, err := runExecution(t.Context(), ExecutionSpec{ChatModel: continuationClient, LoopSession: session, Messages: []agentgo.AgentMessage{initial}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, MaxTurns: 1, FileDedupEnabled: true})
+	session.state.Messages = []chat.AgentMessage{msg.Text("user", "summary")}
+	continuationClient := &scriptedClient{responses: []*chat.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}
+	continued, err := runExecution(t.Context(), ExecutionSpec{ChatModel: continuationClient, LoopSession: session, Messages: []chat.AgentMessage{initial}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, MaxTurns: 1, FileDedupEnabled: true})
 	if err != nil || continued.State != OutcomeCompleted || len(session.state.Artifacts) != 2 {
 		t.Fatalf("continue=%+v err=%v", continued, err)
 	}
@@ -77,7 +77,7 @@ func TestExecutionArtifactRegistrationAndContinuation(t *testing.T) {
 	}
 	independentSession := &LoopSession{}
 	defer independentSession.Close()
-	_, err = runExecution(t.Context(), ExecutionSpec{LoopSession: independentSession, ChatModel: &scriptedClient{responses: []*agentgo.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}, Messages: []agentgo.AgentMessage{msg.Text("user", "unrelated")}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, MaxTurns: 1})
+	_, err = runExecution(t.Context(), ExecutionSpec{LoopSession: independentSession, ChatModel: &scriptedClient{responses: []*chat.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}, Messages: []chat.AgentMessage{msg.Text("user", "unrelated")}, ToolDefs: []llm.ToolDef{toolDef("task_done")}, MaxTurns: 1})
 	if err != nil || len(independentSession.state.Artifacts) != 0 {
 		t.Fatal("independent execution inherited materials")
 	}
@@ -87,12 +87,12 @@ func TestExecutionProjectsCallerMaterialsOnEveryRequest(t *testing.T) {
 	session := &LoopSession{}
 	defer session.Close()
 	body := strings.Repeat("Preserve cancellation and report the original error. ", 30)
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{
+	client := &scriptedClient{responses: []*chat.LLMResponse{
 		toolCallResponse("inspect", `{}`, nil), toolCallResponse("task_done", `{}`, nil),
 	}}
 	result, err := runExecution(t.Context(), ExecutionSpec{LoopSession: session,
 		ChatModel: client,
-		Messages: []agentgo.AgentMessage{
+		Messages: []chat.AgentMessage{
 			msg.FixedText("user", "Review the change using the supplied evidence."),
 			newMaterialTestMessage("caller.go::Run", "", "caller", body),
 			newMaterialTestMessage("callee.go::Call", "", "callee", body),
@@ -142,12 +142,12 @@ func (a testMaterialArtifact) ID() string { return "test:" + string(a) }
 func (testMaterialArtifact) Kind() string { return "document" }
 
 type testMaterialMessage struct {
-	agentgo.Message
+	chat.Message
 	ref, body, duplicateOf string
 }
 
 func newMaterialTestMessage(ref, snapshot, label, body string) *testMaterialMessage {
-	return &testMaterialMessage{Message: agentgo.Message{Role: agentgo.RoleUser}, ref: ref, body: body}
+	return &testMaterialMessage{Message: chat.Message{Role: chat.RoleUser}, ref: ref, body: body}
 }
 func (m *testMaterialMessage) TextContent() string {
 	if m.duplicateOf != "" {
@@ -155,12 +155,12 @@ func (m *testMaterialMessage) TextContent() string {
 	}
 	return m.ref + "\n" + m.body
 }
-func (m *testMaterialMessage) ToMessage() (agentgo.Message, bool) {
-	return agentgo.Message{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock(m.TextContent())}}, true
+func (m *testMaterialMessage) ToMessage() (chat.Message, bool) {
+	return chat.Message{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock(m.TextContent())}}, true
 }
-func (m *testMaterialMessage) Raw() agentgo.AgentMessage                       { return m.WithMaterialReference("") }
-func (m *testMaterialMessage) Compact(float64) (agentgo.AgentMessage, float64) { return m, 1 }
-func (m *testMaterialMessage) MaterialArtifact() agentgo.Artifact {
+func (m *testMaterialMessage) Raw() chat.AgentMessage                       { return m.WithMaterialReference("") }
+func (m *testMaterialMessage) Compact(float64) (chat.AgentMessage, float64) { return m, 1 }
+func (m *testMaterialMessage) MaterialArtifact() chat.Artifact {
 	return testMaterialArtifact(m.body)
 }
 func (m *testMaterialMessage) MaterialReference() string { return m.ref }
@@ -172,7 +172,7 @@ func (m *testMaterialMessage) WithMaterialReference(ref string) msg.MaterialMess
 }
 
 func TestPreviewProjectionMatchesLiveRequest(t *testing.T) {
-	initial := []agentgo.AgentMessage{
+	initial := []chat.AgentMessage{
 		msg.FixedText("user", "review"),
 		msg.NewFile("a.go", 1, 1, 1, "File: a.go (Total lines: 1)\n1|same source\n"),
 		msg.NewFile("a.go", 1, 1, 1, "File: a.go (Total lines: 1)\n1|same source\n"),
@@ -187,7 +187,7 @@ func TestPreviewProjectionMatchesLiveRequest(t *testing.T) {
 			t.Fatal("non-idempotent projection")
 		}
 	}
-	client := &scriptedClient{responses: []*agentgo.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}
+	client := &scriptedClient{responses: []*chat.LLMResponse{toolCallResponse("task_done", `{}`, nil)}}
 	result, err := runExecution(t.Context(), ExecutionSpec{ChatModel: client, Messages: initial, ToolDefs: []llm.ToolDef{toolDef("task_done")}, MaxTurns: 1, FileDedupEnabled: true})
 	if err != nil || result.State != OutcomeCompleted {
 		t.Fatal(result.State, err)

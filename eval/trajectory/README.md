@@ -150,7 +150,7 @@ Trajectory Run，再从同一持久化结果投影 Markdown，不会另行执行
 `rerender` 使用已有 Dataset / Run 更新快照，不重跑采集、模型或评测。
 
 Review ID 与 Unit/Lane ID 保存在 `extra.review_id` / `extra.scope_id`，用于业务归属。
-`trajectory_id` 和 `session_id` 使用真实 AgentGo Session ID；Dataset 保存原 ID，不改写成业务 scope ID。
+`trajectory_id` 和 `session_id` 使用真实 CCR v2 Session ID；Dataset 保存原 ID，不改写成业务 scope ID。
 同一 Lane 的多个 Execution 保存在 `extra.executions`，每个模型调用也带自己的 Execution 与原生调用引用。
 缺失 Session 身份的片段显式标记 `session_identity_missing`，进入 `unassigned_trajectories`，不借用业务 ID。
 
@@ -158,7 +158,7 @@ Review ID 与 Unit/Lane ID 保存在 `extra.review_id` / `extra.scope_id`，用�
 工具结果按实际 request 与 tool-call ID 关联；未匹配结果保留为 `llm_call_count=0` 的 observation，
 不虚构模型调用。原始请求和响应块保留在 step `extra`，无法完整投影的内容显式记录缺口。
 模型重试及失败的 partial response / usage 均保留；未知 usage 不写成零，缓存 token 是输入 token 的子集。
-当前锁定 AgentGo 的 `Input` 包含缓存读取、不含缓存写入，因此标准 `prompt_tokens = Input + CacheWrite`。
+CCR 的 `Input` 包含缓存读取、不含缓存写入，因此标准 `prompt_tokens = Input + CacheWrite`。
 Execution 缺失结束耗时时，按归属保留已观测 step 耗时，并以 `execution_duration_incomplete` 标记下界；
 完整 Execution 不再叠加其 step 耗时。`result_bytes` 仅测量结果内容的 UTF-8 字节，多模态结果测量记录的
 content JSON（不下载媒体），不包含调用参数、ID 或其他元数据。

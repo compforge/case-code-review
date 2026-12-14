@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/compforge/agentgo"
 	"github.com/qiankunli/case-code-review/internal/recording/operation"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/llm"
 	"github.com/qiankunli/case-code-review/internal/telemetry"
@@ -17,7 +17,7 @@ import (
 
 type waitingTimelineClient struct{ ready chan struct{} }
 
-func (c waitingTimelineClient) Generate(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (*agentgo.LLMResponse, error) {
+func (c waitingTimelineClient) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
 	ref, _ := operation.FromContext(ctx)
 	ctx, phase := telemetry.BeginOperation(ctx, "await_response", operation.WithParent(ref.OperationID))
 	close(c.ready)
@@ -45,7 +45,7 @@ func TestTimelinePersistsBeforeRequestReturnsAndAfterCancellation(t *testing.T) 
 	history := New(t.TempDir(), "test", "model", SessionOptions{})
 	defer history.Finalize()
 	scope := history.GetOrCreateScope(Scope{ID: "unit-1", Kind: "unit", Type: "file"})
-	record := scope.AppendTaskRecord(MainTask, []agentgo.Message{{Role: agentgo.RoleUser, Content: []agentgo.ContentBlock{agentgo.TextBlock("test")}}})
+	record := scope.AppendTaskRecord(MainTask, []chat.Message{{Role: chat.RoleUser, Content: []chat.ContentBlock{chat.TextBlock("test")}}})
 	path, err := history.TranscriptPath()
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +55,7 @@ func TestTimelinePersistsBeforeRequestReturnsAndAfterCancellation(t *testing.T) 
 	client := waitingTimelineClient{ready: make(chan struct{})}
 	done := make(chan error, 1)
 	go func() {
-		_, err := record.Call(ctx, client, agentgo.LLMRequest{Config: &agentgo.CallConfig{}})
+		_, err := record.Call(ctx, client, chat.LLMRequest{Config: &chat.CallConfig{}})
 		done <- err
 	}()
 	select {
@@ -164,6 +164,6 @@ func TestFinalSnapshotSurvivesCacheReleaseAndSessionsStayIsolated(t *testing.T) 
 }
 
 func (c waitingTimelineClient) SupportsTools() bool { return true }
-func (c waitingTimelineClient) GenerateStream(ctx context.Context, messages []agentgo.Message, tools []agentgo.ToolSpec, opts ...agentgo.CallOption) (<-chan agentgo.StreamEvent, error) {
-	return llm.CompletionStream(ctx, func() (*agentgo.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
+func (c waitingTimelineClient) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
+	return llm.CompletionStream(ctx, func() (*chat.LLMResponse, error) { return c.Generate(ctx, messages, tools, opts...) })
 }

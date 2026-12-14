@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/compforge/agentgo"
+	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/harness/msg"
 	"github.com/qiankunli/case-code-review/internal/harness/tool"
@@ -121,10 +121,10 @@ func TestPreloadReviewFilesAddsBoundedCallNeighbors(t *testing.T) {
 }
 
 func TestAssembleReviewMessages(t *testing.T) {
-	build := func(unitSlot, relatedSlot string) []agentgo.Message {
-		return []agentgo.Message{
-			agentgo.SystemMsg("sys"),
-			agentgo.UserMsg("task\n[unit:" + unitSlot + "]\n[rel:" + relatedSlot + "]"),
+	build := func(unitSlot, relatedSlot string) []chat.Message {
+		return []chat.Message{
+			chat.SystemMsg("sys"),
+			chat.UserMsg("task\n[unit:" + unitSlot + "]\n[rel:" + relatedSlot + "]"),
 		}
 	}
 	own := []*msg.File{
@@ -144,7 +144,7 @@ func TestAssembleReviewMessages(t *testing.T) {
 	if !strings.Contains(taskText, unitSourcePointer) || !strings.Contains(taskText, relatedSourcePointer) {
 		t.Fatalf("task slots off:\n%s", taskText)
 	}
-	if _, ok := domain[0].(agentgo.Message); !ok {
+	if _, ok := domain[0].(chat.Message); !ok {
 		t.Fatalf("system task should use the generic message type: %T", domain[0])
 	}
 	if domain[2] != own[0] || domain[3] != related[0] {
