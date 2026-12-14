@@ -4,24 +4,29 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"maps"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
-	"github.com/voocel/litellm/provider/anthropic"
-	"github.com/voocel/litellm/provider/compat"
+	"github.com/Pi-in-Go/PiG/ai"
 
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 )
 
-// configuredModel applies CCR's connection and cache policy to native calls.
-// litellm serializes provider requests. CCR owns routing and call budgets.
+// Both a single PiG endpoint and the router stream through the same
+// configuredModel. Aggregate callers use Call to consume that stream.
+type modelStream interface {
+	GenerateStream(context.Context, []chat.Message, []chat.ToolSpec, ...chat.CallOption) (<-chan chat.StreamEvent, error)
+}
+
+// configuredModel applies CCR's connection policy to native calls.
+// PiG serializes provider requests. CCR owns routing and call budgets.
 //
 // +spec=`Native Harness requests retain message metadata, raw provider history and all call options`
 // +link=component://docs/harness.md
 type configuredModel struct {
-	model    chat.ChatModel
+	model    modelStream
 	err      error
 	cfg      ModelConfig
 	protocol string
@@ -50,49 +55,45 @@ func newConfiguredModel(protocol string, cfg ModelConfig) *configuredModel {
 	return client
 }
 
-func (c *configuredModel) newModel() (chat.ChatModel, error) {
+func (c *configuredModel) newModel() (modelStream, error) {
 	base := strings.TrimSuffix(c.cfg.URL, "/chat/completions")
 	if c.protocol == "anthropic" {
 		base = strings.TrimSuffix(c.cfg.URL, "/v1/messages")
 	}
+	// An empty base would make PiG silently select a public provider.
+	origin, err := url.Parse(base)
+	if err != nil || origin.Host == "" || (origin.Scheme != "https" && origin.Scheme != "http") {
+		return nil, fmt.Errorf("llm: invalid %s endpoint URL", c.protocol)
+	}
 	// Scope opaque provider replay state to the configured endpoint.
 	endpointID := sha256.Sum256([]byte(c.cfg.URL))
-	httpClient := &http.Client{Timeout: c.cfg.Timeout, Transport: &clientTransport{cfg: c.cfg, anthropic: c.protocol == "anthropic"}}
-	id := fmt.Sprintf("%s-%x", c.protocol, endpointID[:8])
-	ep := &endpoint{cfg: c.cfg, anthropic: c.protocol == "anthropic"}
-	var err error
-	if ep.anthropic {
-		ep.provider, err = anthropic.New(anthropic.Config{Name: id, BaseURL: base, APIKey: c.cfg.APIKey, HTTPClient: httpClient})
-	} else {
-		ep.provider, err = compat.New(compat.Config{Name: id, BaseURL: base, APIKey: c.cfg.APIKey, HTTPClient: httpClient})
+	httpClient := &http.Client{
+		Timeout:   c.cfg.Timeout,
+		Transport: &clientTransport{cfg: c.cfg, anthropic: c.protocol == "anthropic"},
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Host != origin.Host || req.URL.Scheme != origin.Scheme || len(via) >= 10 {
+				return http.ErrUseLastResponse
+			}
+			return nil
+		},
 	}
-	return ep, err
+	id := fmt.Sprintf("%s-%x", c.protocol, endpointID[:8])
+	ep := &endpoint{cfg: c.cfg, client: httpClient, api: ai.APIOpenAICompletions}
+	if c.protocol == "anthropic" {
+		ep.api = ai.APIAnthropicMessages
+		ep.provider = ai.NewAnthropicProvider(ai.AnthropicConfig{ProviderID: id, BaseURL: base, APIKey: c.cfg.APIKey, Model: c.cfg.Model})
+	} else {
+		ep.provider = ai.NewOpenAIProvider(ai.OpenAIConfig{ProviderID: id, BaseURL: base, APIKey: c.cfg.APIKey, Model: c.cfg.Model,
+			Compat: &ai.OpenAICompat{MaxTokensField: "max_tokens", SupportsStore: new(false), SupportsDeveloperRole: new(false), SupportsReasoningReplay: new(true)},
+		})
+	}
+	return ep, nil
 }
 
 func (c *configuredModel) Generate(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	if c.err != nil {
-		return nil, c.err
-	}
-	if c.model == nil {
-		return nil, fmt.Errorf("llm: endpoint requires a model")
-	}
-	messages = cacheMessages(messages)
-	progress, _ := ctx.Value(requestTraceKey{}).(*requestTrace)
-	if progress == nil {
-		progress = newRequestTrace()
-	}
-	defer progress.finish()
-	ctxWithTrace := context.WithValue(ctx, requestTraceKey{}, progress)
-	response, err := c.model.Generate(ctxWithTrace, messages, tools, opts...)
-	if err != nil {
-		return response, annotateRequestError(ctx, err, progress)
-	}
-	if response == nil {
-		return nil, fmt.Errorf("llm: model returned no response")
-	}
-	return response, nil
+	return Call(ctx, c, chat.LLMRequest{Messages: messages, Tools: tools, Config: new(chat.ResolveCallConfig(opts))})
 }
-func (c *configuredModel) SupportsTools() bool { return c.model != nil && c.model.SupportsTools() }
+func (c *configuredModel) SupportsTools() bool { return c.model != nil }
 func (c *configuredModel) GenerateStream(ctx context.Context, messages []chat.Message, tools []chat.ToolSpec, opts ...chat.CallOption) (<-chan chat.StreamEvent, error) {
 	if c.err != nil {
 		return nil, c.err
@@ -105,7 +106,7 @@ func (c *configuredModel) GenerateStream(ctx context.Context, messages []chat.Me
 		progress = newRequestTrace()
 	}
 	traced := context.WithValue(ctx, requestTraceKey{}, progress)
-	stream, err := c.model.GenerateStream(traced, cacheMessages(messages), tools, opts...)
+	stream, err := c.model.GenerateStream(traced, messages, tools, opts...)
 	if err != nil {
 		progress.finish()
 		return nil, annotateRequestError(ctx, err, progress)
@@ -119,25 +120,6 @@ func (c *configuredModel) GenerateStream(ctx context.Context, messages []chat.Me
 	}), nil
 }
 
-func cacheMessages(messages []chat.Message) []chat.Message {
-	// Cache policy changes a request-local copy, never the accepted history.
-	messages = append([]chat.Message(nil), messages...)
-	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == chat.RoleSystem {
-			metadata := maps.Clone(messages[i].Metadata)
-			if metadata == nil {
-				metadata = make(map[string]any)
-			}
-			if _, exists := metadata["cache_control"]; !exists {
-				metadata["cache_control"] = "ephemeral"
-			}
-			messages[i].Metadata = metadata
-			break
-		}
-	}
-	return messages
-}
-
 type requestTraceKey struct{}
 type clientTransport struct {
 	cfg       ModelConfig
@@ -145,25 +127,23 @@ type clientTransport struct {
 }
 
 // Authentication policy and transport progress belong to CCR's connection
-// configuration; litellm handles the wire protocol.
+// configuration; PiG handles the wire protocol.
 func (t *clientTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	request = request.Clone(request.Context())
 	request.Header.Set("User-Agent", userAgent(""))
-	if t.anthropic {
-		header, _ := NormalizeAuthHeader(t.cfg.AuthHeader)
-		if header == "" {
-			header = "authorization"
+	// Only send credentials selected by CCR, including on keyless local endpoints.
+	request.Header.Del("X-Api-Key")
+	request.Header.Del("Authorization")
+	if t.cfg.APIKey != "" {
+		header := "authorization"
+		if t.anthropic {
+			header, _ = NormalizeAuthHeader(t.cfg.AuthHeader)
 		}
-		value := request.Header.Get("X-Api-Key")
-		if value == "" {
-			value = strings.TrimPrefix(request.Header.Get("Authorization"), "Bearer ")
+		if header == "x-api-key" {
+			request.Header.Set(header, t.cfg.APIKey)
+		} else {
+			request.Header.Set("Authorization", "Bearer "+t.cfg.APIKey)
 		}
-		request.Header.Del("X-Api-Key")
-		request.Header.Del("Authorization")
-		if header == "authorization" {
-			value = "Bearer " + value
-		}
-		request.Header.Set(header, value)
 	}
 	next := http.DefaultTransport.RoundTrip
 	if progress, ok := request.Context().Value(requestTraceKey{}).(*requestTrace); ok {

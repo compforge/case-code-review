@@ -7,8 +7,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	lite "github.com/voocel/litellm"
-
 	chat "github.com/qiankunli/case-code-review/internal/transcript"
 
 	"github.com/qiankunli/case-code-review/internal/console"
@@ -60,7 +58,7 @@ func NewRouter(eps []ResolvedEndpoint, routing RoutingOptions) chat.ChatModel {
 
 type route struct {
 	name, model string
-	client      chat.ChatModel
+	client      modelStream
 	until       atomic.Int64
 }
 type router struct {
@@ -78,10 +76,6 @@ func (e *routingError) Error() string {
 	return fmt.Sprintf("endpoint %s: %v", e.Attempt.Endpoint, e.cause)
 }
 func (e *routingError) Unwrap() error { return e.cause }
-func (r *router) SupportsTools() bool { return true }
-func (r *router) Generate(ctx context.Context, m []chat.Message, t []chat.ToolSpec, opts ...chat.CallOption) (*chat.LLMResponse, error) {
-	return Call(ctx, r, chat.LLMRequest{Messages: m, Tools: t, Config: new(chat.ResolveCallConfig(opts))})
-}
 func (r *router) order() []*route {
 	start := 0
 	if r.rr {
@@ -117,7 +111,7 @@ func (r *router) GenerateStream(parent context.Context, m []chat.Message, t []ch
 			fact := chat.ModelAttempt{Index: index + 1, Model: ep.model, Endpoint: ep.name, Duration: time.Since(started), Usage: event.Message.Usage, Published: published}
 			if err != nil {
 				fact.ErrorKind = "provider"
-				var api *lite.Error
+				var api *providerError
 				retry := false
 				switch {
 				case parent.Err() != nil:
@@ -130,10 +124,10 @@ func (r *router) GenerateStream(parent context.Context, m []chat.Message, t []ch
 					fact.TimeoutScope = "attempt"
 					retry = true
 				case errors.As(err, &api):
-					fact.ErrorKind = string(api.Type)
-					retry = api.Temporary || api.StatusCode == 429 || api.StatusCode >= 500
+					fact.ErrorKind = api.kind
+					retry = api.retryable
 					if retry {
-						delay := api.RetryAfter
+						delay := api.retryAfter
 						if delay <= 0 {
 							delay = 10 * time.Second
 						}

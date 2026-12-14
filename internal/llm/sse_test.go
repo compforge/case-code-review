@@ -16,7 +16,10 @@ func writeModelStream(t *testing.T, w http.ResponseWriter, raw string) {
 		t.Fatal(err)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
-	emit := func(value any) {
+	emit := func(value map[string]any) {
+		if response["type"] == "message" {
+			fmt.Fprintf(w, "event: %s\n", value["type"])
+		}
 		data, err := json.Marshal(value)
 		if err != nil {
 			t.Fatal(err)

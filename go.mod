@@ -16,7 +16,6 @@ require (
 	github.com/gofrs/flock v0.13.0
 	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261213020022-eb823e38eb8a
 	github.com/pkoukk/tiktoken-go v0.1.8
-	github.com/voocel/litellm v1.9.6
 	go.opentelemetry.io/otel v1.43.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.43.0
 	go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.43.0

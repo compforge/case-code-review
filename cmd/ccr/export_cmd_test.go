@@ -212,16 +212,22 @@ func TestExportAnthropicCacheUsage(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprint(w, `data: {"type":"message_start","message":{"id":"msg-cache","type":"message","role":"assistant","model":"test","content":[],"stop_reason":null,"usage":{"input_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4,"output_tokens":0}}}
+		fmt.Fprint(w, `event: message_start
+data: {"type":"message_start","message":{"id":"msg-cache","type":"message","role":"assistant","model":"test","content":[],"stop_reason":null,"usage":{"input_tokens":2,"cache_read_input_tokens":3,"cache_creation_input_tokens":4,"output_tokens":0}}}
 
+event: content_block_start
 data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
 
+event: content_block_delta
 data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"ok"}}
 
+event: content_block_stop
 data: {"type":"content_block_stop","index":0}
 
+event: message_delta
 data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":1}}
 
+event: message_stop
 data: {"type":"message_stop"}
 
 `)
