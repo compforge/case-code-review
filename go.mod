@@ -9,7 +9,7 @@ require (
 	github.com/Pi-in-Go/PiG v0.9.5
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/compforge/agent-ledger/go v0.0.0-20261214042704-413f9737fbb4
-	github.com/compforge/codegraph v1.0.1-0.20261214090607-b9323c651627
+	github.com/compforge/codegraph v1.0.1-0.20261214123247-82505f3650f2
 	github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3
 	github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8
 	github.com/compforge/repokit/toolkit/go v0.116.0

@@ -86,14 +86,23 @@ func relations(ctx context.Context, fs []Fragment, graphs [2]localGraph) ([]Rela
 	return out, nil
 }
 
-// When only one more change fits, prefer an edited call or type contract
-// over an incidental read. This priority never changes Leiden edge weights.
-func callOrHierarchy(kind cg.RelationKind) bool {
-	switch kind {
-	case cg.Calls, cg.Extends, cg.Implements, cg.Overrides:
-		return true
+// CCR assigns review priorities. CodeGraph applies the same evidence
+// discount to each candidate both during discovery and during packing.
+func communityLink(e Relation) cg.CommunityLink {
+	link := cg.CommunityLink{Source: e.FromFragment, Target: e.ToFragment, Confidence: e.Link.Confidence}
+	switch e.Link.Kind {
+	case cg.Contains, cg.Encloses:
+		link.Weight = 5
+	case cg.Implements, cg.Overrides:
+		link.Weight = 4
+	case cg.Calls, cg.Extends:
+		link.Weight = 3
+	case cg.Reads, cg.Writes:
+		link.Weight = 2
+	default:
+		link.Weight = 1
 	}
-	return false
+	return link
 }
 
 func orderRelations(out []Relation, byID map[string]Fragment) {
@@ -102,8 +111,8 @@ func orderRelations(out []Relation, byID map[string]Fragment) {
 		if x, y := relationStrength(a, byID), relationStrength(b, byID); x != y {
 			return x < y
 		}
-		if x, y := callOrHierarchy(a.Link.Kind), callOrHierarchy(b.Link.Kind); x != y {
-			return x
+		if x, y := communityLink(a).EffectiveWeight(), communityLink(b).EffectiveWeight(); x != y {
+			return x > y
 		}
 		if a.Link.Touched != b.Link.Touched {
 			return a.Link.Touched

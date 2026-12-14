@@ -90,7 +90,7 @@ func Group(ctx context.Context, fragments []Fragment, before, after *cg.Graph, o
 		}
 	}
 	edges := result.Relations
-	within, centers, links, err := symbolCommunities(ctx, byID, edges)
+	within, centers, links, err := symbolCommunities(ctx, byID, byFile, edges)
 	if err != nil {
 		return Result{}, err
 	}

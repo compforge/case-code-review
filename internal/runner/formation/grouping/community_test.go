@@ -114,3 +114,78 @@ func TestCallAndHierarchyCompeteWithReference(t *testing.T) {
 		}
 	}
 }
+
+// +case=One strong internal dependency can outweigh four weak boundary links.
+func TestWeightedCommunityCenters(t *testing.T) {
+	links := []cg.CommunityLink{
+		{Source: "a", Target: "b", Weight: 4}, {Source: "c", Target: "d", Weight: 4},
+		{Source: "a", Target: "c"}, {Source: "a", Target: "d"},
+		{Source: "b", Target: "c"}, {Source: "b", Target: "d"},
+	}
+	centers, err := communityCenters(t.Context(), []string{"a", "b", "c", "d"}, links, nil)
+	if err != nil || !reflect.DeepEqual(centers, map[string]string{"a": "a", "b": "a", "c": "c", "d": "c"}) {
+		t.Fatal(centers, err)
+	}
+}
+
+func TestEffectiveWeightBeforeSupport(t *testing.T) {
+	edges := []Relation{{FromFragment: "a", ToFragment: "b", DocumentSupport: 10}, {FromFragment: "a", ToFragment: "c"}}
+	edges[0].Link.Kind, edges[0].Link.Confidence, edges[0].Link.Touched = cg.Calls, cg.Scoped, true
+	edges[1].Link.Kind, edges[1].Link.Confidence = cg.Calls, cg.Exact
+	orderRelations(edges, nil)
+	if edges[0].ToFragment != "c" || communityLink(edges[1]).EffectiveWeight() != 2.25 {
+		t.Fatal(edges)
+	}
+}
+
+// +case=Distinct fragment pairs add up after contraction. Repeated evidence
+// for one pair, including the opposite snapshot, cannot outvote them.
+func TestContractPrioritizesAggregateWeight(t *testing.T) {
+	links := []cg.CommunityLink{
+		{Source: "a", Target: "d", Weight: 3}, {Source: "d", Target: "a", Weight: 3},
+		{Source: "a", Target: "c", Weight: 2}, {Source: "b", Target: "c", Weight: 2},
+	}
+	for range 2 {
+		c := coarsener{groups: [][]string{{"a", "b"}, {"c"}, {"d"}}, limit: 2, fits: func(ids []string) bool { return len(ids) <= 3 }, report: &Result{}}
+		if err := c.contract(t.Context(), links); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(c.groups, [][]string{{"a", "b", "c"}, {"d"}}) || len(c.report.Diagnostics) != 0 {
+			t.Fatal(c.groups, c.report)
+		}
+		slices.Reverse(links)
+	}
+}
+
+func TestContractKeepsExactLinksWhenLeidenCannotEncodeRatio(t *testing.T) {
+	c := coarsener{groups: [][]string{{"a"}, {"b"}, {"c"}}, limit: 2, fits: func(ids []string) bool { return len(ids) <= 2 }, report: &Result{}}
+	links := []cg.CommunityLink{{Source: "a", Target: "b", Weight: 1}, {Source: "a", Target: "c", Weight: 257}}
+	if err := c.contract(t.Context(), links); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(c.groups, [][]string{{"a", "c"}, {"b"}}) || len(c.report.Diagnostics) != 1 || c.report.Diagnostics[0].Code != "grouping_contracted_partition" {
+		t.Fatal(c.groups, c.report)
+	}
+}
+
+// +case=An equally connected boundary fragment follows its file without
+// creating any additional dependency or duplicating the target.
+func TestSymbolCommunityFilePreference(t *testing.T) {
+	fs := map[string]Fragment{}
+	for _, id := range []string{"a", "b", "c", "d", "e", "f", "x"} {
+		fs[id] = Fragment{ID: id, Path: id + ".go"}
+	}
+	var edges []Relation
+	for _, pair := range []string{"ab", "bc", "ac", "de", "ef", "df", "ax", "dx"} {
+		e := Relation{FromFragment: pair[:1], ToFragment: pair[1:]}
+		e.Link.Kind, e.Link.Confidence = cg.Calls, cg.Exact
+		edges = append(edges, e)
+	}
+	for _, peer := range []string{"a", "d"} {
+		fs["x"] = Fragment{ID: "x", Path: peer + ".go"}
+		_, centers, links, err := symbolCommunities(t.Context(), fs, map[string][]string{peer + ".go": {peer, "x"}}, edges)
+		if err != nil || centers["x"] == "" || centers["x"] != centers[peer] || centers["a"] == centers["d"] || len(links) != len(edges) {
+			t.Fatal(centers, links, err)
+		}
+	}
+}
