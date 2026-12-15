@@ -141,7 +141,7 @@ func (a *Analyzer) scanRepository() *RepositoryIndex {
 	return out
 }
 
-// CallNeighbors admits only scoped or exact CodeGraph call evidence.
+// CallNeighbors admits only constrained or exact CodeGraph call evidence.
 // Missing/partial graph evidence leaves Units separate; it never triggers name guessing.
 func (r *RepositoryIndex) CallNeighbors(symbol string, incoming bool) []string {
 

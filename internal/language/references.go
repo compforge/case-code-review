@@ -81,7 +81,7 @@ func (a *Analyzer) ReferencesAt(path string, spans []Span) []Reference {
 		}
 		queue := []string{}
 		for _, e := range r.Graph.RelationsFrom(use.ID, cgmodel.BindsTo) {
-			if e.Confidence.AtLeast(cg.Scoped) {
+			if e.Confidence.AtLeast(cg.Constrained) {
 				queue = append(queue, e.Target)
 			}
 		}
@@ -100,7 +100,7 @@ func (a *Analyzer) ReferencesAt(path string, spans []Span) []Reference {
 			ref := Reference{Name: use.Name, NodeID: n.ID, SymbolID: r.ContractKey(n.ID)}
 			aliases := r.Graph.RelationsFrom(id, cg.Aliases)
 			for _, e := range aliases {
-				if e.Confidence.AtLeast(cg.Scoped) {
+				if e.Confidence.AtLeast(cg.Constrained) {
 					queue = append(queue, e.Target)
 				}
 			}
@@ -147,7 +147,7 @@ func (r *RepositoryIndex) UsesOf(symbol string) []cg.Node {
 		}
 		visited[id] = true
 		for _, e := range r.Graph.RelationsTo(id, cg.Aliases, cgmodel.BindsTo) {
-			if !e.Confidence.AtLeast(cg.Scoped) {
+			if !e.Confidence.AtLeast(cg.Constrained) {
 				continue
 			}
 			n, ok := r.Graph.Node(e.Source)

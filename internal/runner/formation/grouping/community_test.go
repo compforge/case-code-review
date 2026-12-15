@@ -130,7 +130,7 @@ func TestWeightedCommunityCenters(t *testing.T) {
 
 func TestEffectiveWeightBeforeSupport(t *testing.T) {
 	edges := []Relation{{FromFragment: "a", ToFragment: "b", DocumentSupport: 10}, {FromFragment: "a", ToFragment: "c"}}
-	edges[0].Link.Kind, edges[0].Link.Confidence, edges[0].Link.Touched = cg.Calls, cg.Scoped, true
+	edges[0].Link.Kind, edges[0].Link.Confidence, edges[0].Link.Touched = cg.Calls, cg.Constrained, true
 	edges[1].Link.Kind, edges[1].Link.Confidence = cg.Calls, cg.Exact
 	orderRelations(edges, nil)
 	if edges[0].ToFragment != "c" || communityLink(edges[1]).EffectiveWeight() != 2.25 {

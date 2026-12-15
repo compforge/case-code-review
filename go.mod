@@ -9,12 +9,12 @@ require (
 	github.com/Pi-in-Go/PiG v0.9.5
 	github.com/bmatcuk/doublestar/v4 v4.10.0
 	github.com/compforge/agent-ledger/go v0.0.0-20261214042704-413f9737fbb4
-	github.com/compforge/codegraph v1.0.1-0.20261214123247-82505f3650f2
+	github.com/compforge/codegraph v1.0.1-0.20261215075053-c3d8ab0d5bb7
 	github.com/compforge/go-stdx v0.1.1-0.20261010101953-ebb567922ec3
 	github.com/compforge/quality-harness/sdks/go/trajectory v0.0.0-20261109145402-249aeebcfcd8
-	github.com/compforge/repokit/toolkit/go v0.116.0
+	github.com/compforge/repokit/toolkit/go v0.116.1-0.20261215082514-23ec1f51e084
 	github.com/gofrs/flock v0.13.0
-	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261213020022-eb823e38eb8a
+	github.com/odvcencio/gotreesitter v1.0.0-rc.2.0.20261215070208-418592b3a946
 	github.com/pkoukk/tiktoken-go v0.1.8
 	go.opentelemetry.io/otel v1.43.0
 	go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc v1.43.0
@@ -96,4 +96,5 @@ require (
 	google.golang.org/protobuf v1.36.11 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+	m31labs.dev/canopy v0.19.1-0.20261215064032-d919ada90582 // indirect
 )

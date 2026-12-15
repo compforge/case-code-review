@@ -152,15 +152,20 @@ type dependency struct {
 	site           *cg.Location
 }
 
+// Fragment grouping admits the same evidence tiers for symbol and aggregate edges.
+func evidenceParams(ids []string) map[string]any {
+	return map[string]any{"ids": ids, "confidence": []string{string(cg.Exact), string(cg.Constrained)}}
+}
+
 // +spec=Only edited declarations or their bindings can supply Symbol evidence. A coarser packing decision cannot create a Symbol relationship.
 // +link=component://docs/unit-model.md
 func queryEvidence(ctx context.Context, g *cg.Graph, owners map[string][]int) ([]dependency, map[string][]cg.Relation, error) {
-	params := map[string]any{"ids": slices.Sorted(maps.Keys(owners))}
+	params := evidenceParams(slices.Sorted(maps.Keys(owners)))
 	direct, err := g.Query(ctx, `
         MATCH (s)-[r]->(t)
         WHERE s.id IN $ids AND (r.level = 'symbol' OR r.kind IN ['aliases','exports'])
           AND (t.id IN $ids OR t.kind IN ['Import','Export'])
-          AND r.confidence IN ['exact','scoped']
+          AND r.confidence IN $confidence
         RETURN r`, params)
 	if err != nil {
 		return nil, nil, fmt.Errorf("symbol dependencies: %w", err)
@@ -168,7 +173,7 @@ func queryEvidence(ctx context.Context, g *cg.Graph, owners map[string][]int) ([
 	uses, err := g.Query(ctx, `
         MATCH (s)<-[:occurs_in]-(site)-[r:binds_to]->(t)
         WHERE s.id IN $ids AND (t.id IN $ids OR t.kind IN ['Import','Export'])
-          AND r.confidence IN ['exact','scoped']
+          AND r.confidence IN $confidence
         RETURN s.id AS owner, site.id AS site, r`, params)
 	if err != nil {
 		return nil, nil, fmt.Errorf("reference bindings: %w", err)
@@ -205,8 +210,8 @@ func queryEvidence(ctx context.Context, g *cg.Graph, owners map[string][]int) ([
 		}
 		rows, err := g.Query(ctx, `
             MATCH (b)-[r:aliases]->(t)
-            WHERE b.id IN $ids AND r.confidence IN ['exact','scoped']
-            RETURN r, t.kind AS kind`, map[string]any{"ids": ids})
+            WHERE b.id IN $ids AND r.confidence IN $confidence
+            RETURN r, t.kind AS kind`, evidenceParams(ids))
 		if err != nil {
 			return nil, nil, fmt.Errorf("import aliases: %w", err)
 		}
