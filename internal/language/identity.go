@@ -43,7 +43,7 @@ func (r *RepositoryIndex) OwnerNodeIDs(id string) []string {
 	for _, kind := range []cg.RelationKind{cg.Contains, cg.Encloses} {
 		for _, e := range r.Graph.RelationsTo(id, kind) {
 			n, ok := r.Graph.Node(e.Source)
-			if ok && e.Confidence.AtLeast(cg.Scoped) && ReviewSymbolID(n) != "" {
+			if ok && e.Confidence.AtLeast(cg.Constrained) && ReviewSymbolID(n) != "" {
 				out = append(out, n.ID)
 			}
 		}
@@ -65,7 +65,7 @@ func (r *RepositoryIndex) CallNodeNeighbors(id string, incoming bool) []string {
 	}
 	seen := map[string]bool{}
 	for _, edge := range edges {
-		if !edge.Confidence.AtLeast(cg.Scoped) {
+		if !edge.Confidence.AtLeast(cg.Constrained) {
 			continue
 		}
 		target := edge.Target

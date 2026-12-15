@@ -122,3 +122,23 @@ func TestSemanticOccurrencesKeepNavigationAndReviewOwnership(t *testing.T) {
 		}
 	}
 }
+
+// +case=Typed member reads reach the owning declaration in both review navigation directions.
+func TestReferencesTypedMemberAcrossFiles(t *testing.T) {
+	a := referenceRepo(t, map[string]string{
+		"model.ts": "export interface Entry { title: string }",
+		"view.ts":  "import type { Entry } from './model'\nfunction show(x: Entry) {\n return { title: x.title }\n}\nfunction dynamic(x: any) {return x.title}\n",
+	})
+	const member = "model.ts::Entry.title"
+	refs := a.ReferencesAt("view.ts", []Span{{3, 3}})
+	if len(refs) != 1 || refs[0].SymbolID != member {
+		t.Fatalf("typed field navigation: %+v", refs)
+	}
+	uses := a.Repository().UsesOf(member)
+	if len(uses) != 1 || uses[0].Location.Path != "view.ts" || uses[0].Location.Line != 3 {
+		t.Fatalf("unexpected member uses: %+v", uses)
+	}
+	if refs := a.ReferencesAt("view.ts", []Span{{5, 5}}); len(refs) != 0 {
+		t.Fatalf("untyped receiver borrowed a declaration: %+v", refs)
+	}
+}

@@ -75,8 +75,8 @@ func rankDependencies(ctx context.Context, edges []Relation, fs map[string]Fragm
 func dependencies(ctx context.Context, g *cg.Graph, nodes map[string]bool) ([]cg.Relation, error) {
 	rows, err := g.Query(ctx, `
 			MATCH (s)-[r:depends_on]->(t)
-			WHERE s.id IN $ids AND t.id IN $ids AND r.confidence IN ['exact','scoped']
-			RETURN r`, map[string]any{"ids": slices.Sorted(maps.Keys(nodes))})
+			WHERE s.id IN $ids AND t.id IN $ids AND r.confidence IN $confidence
+			RETURN r`, evidenceParams(slices.Sorted(maps.Keys(nodes))))
 	if err != nil {
 		return nil, fmt.Errorf("query dependencies in snapshot %s: %w", g.Snapshot(), err)
 	}
